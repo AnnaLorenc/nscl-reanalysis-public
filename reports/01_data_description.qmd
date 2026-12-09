@@ -1,0 +1,309 @@
+---
+title: "01 — Data description"
+subtitle: "GSE285888 baseline PBMC scRNA-seq, 33 NSCLC patients (Kim et al., JITC 2025)"
+date: today
+format:
+  html:
+    toc: true
+    embed-resources: true
+    code-fold: true
+jupyter: scpbmc
+execute:
+  echo: false
+  warning: false
+---
+
+```{python}
+import pandas as pd
+from IPython.display import Markdown, display
+
+from nsclc_pbmc import report as rp
+rp.set_table_prefix("1.")   # table captions: Table 1.1, 1.2, ...
+from nsclc_pbmc.utils import load_config
+
+cfg = load_config()
+R = "../results/01_data_description"
+M = "../data/metadata"
+pd.set_option("display.max_colwidth", 120)
+```
+
+Every table and plot below is drawn from the output files of the analysis scripts.
+
+**Question.** Does the object we received match its specification, and what does each metadata field contain?
+**Data.** `data/raw/annotated.h5ad` and `ingested.h5ad` (md5 in `data/raw/MANIFEST.tsv`); paper Fig. 1B, Suppl. Table 1, Suppl. Fig. 1.
+**Method.** Scripts in `analysis/01_data_description/` (rerun: see its `README.md`). No filtering, no interpretation.
+Decisions: `docs/methods.md`.
+
+## Summary
+Results of the first run (sections 1.1 to 1.5):
+
+- The object matches its specification: 222,144 cells (as in the paper) × 28,911 genes; raw integer counts; `X` is exactly log1p(normalise_total(counts, 1e4)); `ingested` and `annotated` hold identical counts.
+- The counts are the authors' **post-QC** matrix: every cell is inside their gene and UMI filters.
+- **Gene-name audit (1.1b):** MT/ribosomal genes are **removed**, not renamed (no aliases, normal top-gene list, all expected PBMC genes present). Consequence for 03 and 04: % mito / % ribo are not available; QC uses substitute indicators (UMI, genes per cell, haemoglobin, platelet, MALAT1, per-cell-type MAD).
+- **Not available:** author cell-type labels, doublet scores, batch/processing information, CellTypist confidence scores, per-sample clinical covariates.
+- Patient labels reproduce the paper: response CR 7 / AR 8 / priR 13 / NE 5; irAE none 20 / mild 6 / severe 7. One inconsistency: `DR_KYG` (D-003).
+
+::: {.callout-tip title="Conclusion: new analyses"}
+- 
+MT and ribosomal genes are **removed**. Evidence: alias hits only for nuclear genes (MTOR…, MTRNR2L*) and the mitochondrial-ribosome look-alikes MRPL/MRPS (80 kept); 0 RPS/RPL/RPLP/RPSA. Top genes overall and per sample are a normal PBMC list (MALAT1 4.0 %, B2M, HBB, EEF1A1, …) with no unknown gene at the top. All 27 expected PBMC genes present (ranks 1–63): no broader filtering. One unusual name (THRA1/BTR), a standard symbol.
+- ** irAE columns conflict** `DR_KYG`: the two GEO irAE columns conflict (`irAE` = mild, `SampleID` = none). Paper text, Fig. 1B, Suppl. Table 1 and the proportions-only link (→ P10, G1) support mild; only Suppl. Fig. 1C counts it as none. Kept as mild (D-003); sensitivity analysis without KYG in 06.
+- **Sex per sample (1.3a):** 3 female, 33 male, 0 ambiguous; numbers agree with the table, but patient IDs DONT (see below).
+- **Linking samples to paper patients (1.3b):** all 33 samples linked: 25 above the margin threshold, 8 by decision (PD_SKC, D-007; 7 with the same patient in both runs, D-012); the mapping table is still provisional. Known links reproduced; bar labels match the paper numbering. One conflict between paper figures (P17/P18, sex), resolved by the sex call (D-007); response and irAE unaffected, ICI agent / PD-L1 / stage / smoking of these two depend on that decision. `DR_KYG` → P10 (mild irAE), supporting D-003.
+
+:::
+
+## 1.1 Object check
+
+**Why.** All later steps assume the object is what the specification says (counts, normalisation, cell and gene numbers, consistency of the two files). A silent mismatch would invalidate everything downstream. The authors' filters (200–5,000 genes, < 20,000 UMI) are compared with the per-cell totals to find out whether the deposited counts are already their post-QC matrix.
+
+**Measures.** Shape, uniqueness of names, integer counts, `X` against log1p of the normalised counts on random cells, per-cell totals against the stated limits, presence of MT/ribosomal/haemoglobin genes, author UMAP, md5 of the inputs.
+
+## 1.1b Gene-name audit: are MT and ribosomal genes removed, or only renamed?
+
+**Why.** The name check found no `MT-` or `RPS`/`RPL` genes (D-001). Without them, % mito and % ribo cannot be computed, and the authors' < 10 % mito filter cannot be checked. Before accepting that the genes are gone, we test whether they are still in the matrix under other names.
+
+**Measures and how to read them.**
+
+- *Alias search:* regular expressions for alternative mito and ribosomal spellings in the gene names and in every text column of `var`. Look-alikes that are not the same genes (mitochondrial ribosome proteins `MRPL/MRPS`, nuclear `MTRNR2L*`) are listed separately.
+- *Most expressed genes, overall and per sample:* in 10x PBMC data, mito and ribosomal genes normally take a large share of counts. If they were only renamed, they would still be at the top under odd names. A normal-looking top list (MALAT1, B2M, TMSB4X and so on) without them means they were removed.
+- *Rank of genes normally near the top in PBMC:* missing housekeeping genes would point to broader gene filtering than MT/ribo removal.
+- *Unusual gene names:* names that do not look like gene symbols, with their rank, in case a placeholder hides a renamed gene.
+
+```{python}
+a = rp.table(f"{R}/gene_name_audit/alias_hits.tsv", what="Alias search results", by="06_gene_name_audit.py")
+```
+
+```{python}
+rp.plot_top_genes(f"{R}/gene_name_audit/top_genes_overall.tsv", by="06_gene_name_audit.py")
+```
+
+```{python}
+rp.plot_expected_ranks(f"{R}/gene_name_audit/expected_genes_rank.tsv", by="06_gene_name_audit.py")
+```
+
+Unusual gene names (first rows):
+
+```{python}
+t = rp.table(f"{R}/gene_name_audit/odd_gene_names.tsv", what="Unusual gene names", by="06_gene_name_audit.py", head=15)
+```
+
+::: {.callout-tip title="Conclusion"}
+MT and ribosomal genes are _renamed / removed_. Evidence: _alias hits ..., top genes ..., missing expected genes ..._.
+:::
+
+::: {.callout-note title="Actions"}
+- D-001 closed as *removed*. Per-cell totals exclude MT/ribo reads, so comparison with the authors' UMI/gene limits is approximate. Comparison with the 10x reference gene list (36,601 genes, unverified) not done.
+:::
+
+## 1.2 Cell metadata
+
+**Why.** Every column that later analyses use (sample, response, irAE, CellTypist labels) must be understood and classified (technical, author annotation, CellTypist, clinical). Expected columns that the object does not have are listed as "not available", so absent information is explicit.
+
+```{python}
+od = rp.table(f"{R}/obs_dictionary.tsv", what="Column dictionary", by="02_obs_dictionary.py",
+              columns=["column", "category", "level", "n_unique", "pct_missing", "notes"])
+```
+
+Consistency checks (for example, one clinical label per patient):
+
+```{python}
+oc2 = rp.table(f"{R}/obs_consistency.tsv", what="Consistency checks", by="02_obs_dictionary.py")
+```
+
+### Comparison with paper Suppl. Fig. 1
+
+**Why.** Re-drawing the paper's own figure from the deposited data is the most direct test that cells, patients and groups are the paper's. Panels B and C compare the response and irAE cell counts with the paper's legend; panel A and D use CellTypist labels in place of the missing author types.
+
+Panels B–C reproduce the paper's UMAPs and response cell counts exactly. The irAE cell counts differ by exactly the cells of `DR_KYG` (D-003).
+
+```{python}
+rp.figure(f"{R}/figures/01_suppfig1_comparison.png", "Re-creation of Suppl. Fig. 1 (A–D)", by="05_umaps.py")
+```
+
+```{python}
+rp.figure(f"{R}/figures/01_suppfig1_comparison_markers.png", "Suppl. Fig. 1D marker genes on the author UMAP", by="05_umaps.py")
+```
+
+The marker patterns locate the paper's major types on the author UMAP: CD4/CD8 T (CD3D, CD4, CD8A), NK (NKG7), proliferating CD8 (MKI67), B cells (CD79A) and a JCHAIN+ plasma-cell tip, monocytes (CD14) with a C1QA+ "Macro" region and CLEC10A+ DC, and the HBA1+ RBC strand.
+
+## 1.3 Patients
+
+**Why.** Response and irAE group are in the data; clinical covariates (sex, histology, PD-L1, ICI agent, prior regimen) exist only for the paper's patients P01–P33, which are not labelled by the data's sample IDs. Reconciling the data with the paper's counts checks the groups. Linking samples to paper patients is needed for per-patient covariates, for irAE grade and type per patient, and for explaining outlier patients in step 03.
+
+```{python}
+pr = rp.table(f"{R}/patient_reconciliation.tsv", what="Reconciliation with the paper's counts", by="03_patient_table.py")
+```
+
+**DR_KYG irAE label.** The two GEO irAE columns conflict (`irAE` = mild, `SampleID` = none). Paper text, Fig. 1B, Suppl. Table 1 and the proportions-only link (→ P10, G1) support mild; only the cell counts of Suppl. Fig. 1C count it as none. Kept as mild (D-003); a model without this patient is defined as a check.
+
+### 1.3a Sex per sample
+
+**Why.** Sex is known for the paper's patients (Fig. 1B: 30 male, 3 female), so a sex call per data sample is a hard filter for the candidates of each sample and a consistency check of the transcription. The cohort is almost all male, so the filter helps little: the one female in priR/none links outright, and NE/severe splits into 2 F + 3 M.
+
+**Measure.** XIST and chrY gene expression (pseudobulk, counts per million, in non-myeloid cells to limit ambient contamination). XIST is the decisive call, because loss of Y in blood can lower chrY in men. Samples whose two signals disagree are labelled ambiguous, not forced.
+
+```{python}
+rp.plot_sex(f"{R}/sex_calls.tsv", by="07_sample_sex.py", margin=cfg["sex"]["log2_margin"])
+```
+
+::: {.callout-tip title="Conclusion"}
+_n_ female, _n_ male, _n_ ambiguous (expected 3 female). Agreement with the paper table: _yes / no_. Samples to look at again: _..._.
+:::
+
+::: {.callout-note title="Actions"}
+- Count differs from 3 females, or ambiguous samples: resolve before using sex for linking (misread of Fig. 1B, or a sample problem).
+:::
+
+### 1.3b Linking data samples to paper patient IDs
+
+**Why.** See the start of 1.3. The paper's Suppl. Fig. 1A gives the cell-type proportions of each patient (bars labelled patient1–patient33, assumed equal to P01–P33). Matching them with the CellTypist proportions of each sample can link the samples: first from the proportions alone, then inside the groups that response, irAE category and sex allow.
+
+**Measures and how to read them.**
+
+- *Digitised bars:* the stacked-bar image of the paper read pixel by pixel into 12 author types per patient (below). Checked by eye against known bars.
+- *Comparable groups:* author types and CellTypist labels are merged into groups both sides can describe (CD4, CD8, NK, B, myeloid, platelet, RBC) with a mapping table; the author type "low" has no counterpart and is dropped. The mapping is **provisional** and is set by the author.
+- *Distance:* Aitchison distance (Euclidean after a centred log-ratio transform) between a sample and a paper patient, with robust groups (B, myeloid, RBC) weighted more.
+- *Assignment:* one-to-one with minimum total distance (Hungarian), over all pairs (run 1) or inside the allowed pairs (run 2). `DR_KYG` is allowed both irAE categories (D-003).
+- *Margin:* the increase in total distance of the best alternative assignment that forbids this link. A large margin means a well-separated link; no alternative means the link is forced by group or sex.
+
+Digitised Suppl. Fig. 1A:
+
+```{python}
+rp.plot_stacked_bars(f"{M}/suppfig1A_proportions.tsv", list(cfg["suppfig1A"]["palette"]),
+                     cfg["suppfig1A"]["palette"], title="Digitised Suppl. Fig. 1A (one bar per paper patient)",
+                     by="08_digitise_suppfig1A.py")
+```
+
+Two runs, reported in this order:
+
+1. **Proportions only (no constraints):** all 33 × 33 pairs are allowed and the link rests on the cell proportions alone. Response, irAE and sex are not used for the matching, only reported afterwards, so agreement with the paper table is an independent check of the matching and of the assumption "patientN = PN". No acceptance threshold; judge each link by its margin and the agreement columns.
+2. **Constrained:** only pairs with the same response group, irAE category and sex (details in run 2). This run writes `data/metadata/patients_links.tsv`.
+
+#### Run 1: proportions only
+
+The paper table (response, irAE, sex) was read from figures and the supplement and may contain errors, as it did for the irAE status of `DR_KYG`. Margins here are over all 33 patients, so they are not comparable with the constrained margins.
+
+```{python}
+rp.table(f"{R}/patient_link/proportions_only/links_proportions_only.tsv", what="Links from proportions only",
+         by="09_link_patients.py",
+         columns=["sample_id", "paper_patient_id", "link_distance", "link_margin", "response_agree",
+                  "irae_agree", "sex_agree", "sex_paper_of_link", "sex_inferred"]);
+```
+
+Known and by-eye links against the proportions-only assignment:
+
+```{python}
+rp.link_checks(f"{R}/patient_link/proportions_only/links_proportions_only.tsv", cfg["link"]["expected"],
+               by="09_link_patients.py")
+```
+
+Paper bars next to the linked samples, grouped by response / irAE (`*` = sample in another group than the paper patient; `m=` = margin):
+
+```{python}
+rp.figure(f"{R}/patient_link/proportions_only/link_comparison.png", "Proportions only: paper bars next to the linked samples, grouped by response / irAE", by="09_link_patients.py")
+```
+
+```{python}
+rp.figure(f"{R}/patient_link/proportions_only/distance_heatmap.png", "Proportions only: distances, samples × paper patients", by="09_link_patients.py")
+```
+
+#### Run 2: constrained by response, irAE and sex
+
+::: {.callout-note title="Constraints of run 2"}
+A sample can be linked only to a paper patient that has
+
+1. **the same response group**: CR, AR, priR or NE (GEO `SubType` against paper Fig. 1B);
+2. **the same irAE category**: none, mild–moderate or severe (GEO `irAE` against Fig. 1B and Suppl. Table 1); `DR_KYG` may take mild or none, because the paper's sources disagree (D-003);
+3. **the same sex**: the sample's sex from XIST and chrY expression (1.3a) against Fig. 1B.
+
+Within the allowed pairs the assignment is one-to-one with minimum total distance. All 33 samples are linked: PD_KMS = P17 and PD_SKC = P18 are set by sex (D-007), and 7 links with a small margin are accepted because run 1 gives the same patient (D-012). The links are written to `data/metadata/patients_links.tsv`.
+:::
+
+Paper bars (left) next to the linked sample's bars (right), by paper patient. Labels show sex as paper|data:
+
+```{python}
+rp.figure(f"{R}/patient_link/constrained/link_comparison.png", "Paper Suppl. Fig. 1A next to the linked samples", by="09_link_patients.py")
+```
+
+#### Difference between the runs
+
+Summary, then the samples linked to a different paper patient in the two runs (with both margins and the agreement of the proportions-only link):
+
+```{python}
+rp.link_run_differences(f"{R}/patient_link/links_constrained_vs_proportions_only.tsv", by="09_link_patients.py")
+```
+
+::: {.callout-tip title="Conclusion"}
+Proportions only: 0 of 33 links disagree with the paper table on response or irAE; known and by-eye links reproduced (P14, P24, P26, P28, P33). The bar labels match the paper numbering (patientN = PN). Constrained: 33 of 33 linked (2 unique-by-group, 1 sex+group, 22 proportions, 8 by decision). The 7 below the margin threshold get the same patient in both runs and were accepted by decision (D-012); PD_SKC by D-007. The runs differ only for PD_KMS / PD_SKC (P17/P18): Fig. 1B and Suppl. Fig. 1A disagree on sex; resolved by the sex call, PD_KMS = P17, PD_SKC = P18 (D-007). DR_KYG → P10 (mild, G1) in both runs, irAE not used in the proportions-only run: supports mild (D-003).
+
+:::
+
+::: {.callout-note title="Actions"}
+- Fix and record the mapping table (`data/metadata/suppfig1A_celltype_mapping.tsv`, still provisional); if it changes, rerun step 09 and check that the links hold.
+- Done: P17/P18 decided (D-007), PD_SKC recorded as linked by decision; the 7 links below the margin threshold accepted (D-012), reason in `link_note` (`config/01_describe.yaml`, `link.accept_by_decision`).
+- All 33 samples have clinical covariates in step 02.
+
+:::
+
+## 1.4 Annotation inventory (CellTypist)
+
+**Why.** Author labels are not available, so CellTypist is the only annotation. Its label sets, the relation between its models and the populations that need scrutiny later (unusual in PBMC, proliferating, platelets and erythroid cells) must be known before they are used in steps 02 to 05.
+
+```{python}
+lb = rp.table(f"{R}/annotation/labels_high.tsv", what="Immune_All_High labels", by="04_annotation_inventory.py")
+```
+
+```{python}
+lb = rp.table(f"{R}/annotation/labels_low.tsv", what="Immune_All_Low labels", by="04_annotation_inventory.py", head=30)
+```
+
+Populations to scrutinise in step 03:
+
+```{python}
+ps = rp.table(f"{R}/annotation/populations_to_scrutinise.tsv", what="Populations to scrutinise", by="04_annotation_inventory.py")
+```
+
+Cross-tabs between the three models: `results/01_data_description/annotation/crosstab_*`.
+
+::: {.callout-tip title="Conclusion"}
+Number of labels per model: _..._. Populations to scrutinise: _..._. Samples whose composition stands out: _..._.
+:::
+
+::: {.callout-note title="Actions"}
+- Open item: check the label set and training data of `COVID19_HumanChallenge_Blood` before relying on it.
+- Decisions on the populations to scrutinise go to the issue register of step 03.
+:::
+
+## 1.5 UMAPs
+
+**Why.** The author UMAP is the only author-derived embedding in the object. Colouring it by patient, response and CellTypist label shows whether cells separate by patient, whether groups overlap, and where each cell type sits. A small multiple per patient is used because 33 colours cannot be told apart.
+
+```{python}
+rp.figure(f"{R}/figures/umap_patient_facets.png", "Cells of each patient", by="05_umaps.py")
+```
+
+```{python}
+rp.figure(f"{R}/figures/bar_celltypist_high_per_patient.png", "CellTypist Immune_All_High per patient", by="05_umaps.py")
+```
+
+All single UMAPs: `results/01_data_description/figures/umap_*.png`.
+
+::: {.callout-tip title="Conclusion"}
+Do patients separate on the author UMAP? _..._. Do response or irAE groups occupy different regions? _..._.
+:::
+
+## Caveats
+- Clinical covariates were read by eye from a figure (Fig. 1B); totals match the paper text.
+- CellTypist labels are a stand-in for the missing author annotation and are not assessed here (step 03).
+- The linking of samples to paper patients assumes that the bar labelled "patientN" is paper patient PN, and depends on a mapping between author types and CellTypist labels that is set by hand. Fig. 1B and Suppl. Fig. 1A disagree for patients 17/18; expression-derived figures cannot arbitrate, because they share the authors' sample-to-patient link; resolved by the sex call (D-007).
+
+::: {.callout-tip title="Caveats from the real run (fill in)"}
+_..._
+:::
+
+## Reproducibility
+Script, date and git commit of every run (from `results/01_data_description/logs/`):
+
+```{python}
+rp.session_table(f"{R}/logs")
+```

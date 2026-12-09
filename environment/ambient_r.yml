@@ -1,0 +1,18 @@
+# Separate R environment for ambient-RNA correction in step 04 (D-022): DecontX and SoupX.
+# Kept apart from scpbmc so R dependencies cannot change the Python environment. Files are the interface
+# (counts as Matrix Market from Python, corrected counts back). Create with:
+#   micromamba create -f environment/ambient_r.yml
+# then pin the solved versions:  micromamba env export -n ambient_r --explicit > environment/ambient_r.lock.txt
+name: ambient_r
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.4
+  - bioconductor-decontx=1.4.0
+  - bioconductor-singlecellexperiment
+  - r-soupx=1.6.2
+  - r-matrix
+  - r-yaml
+  - r-jsonlite
+  - tbb=2020    # rstan (a decontX dependency) fails to load with tbb 2021+ ("undefined symbol ...tbb8internal...")

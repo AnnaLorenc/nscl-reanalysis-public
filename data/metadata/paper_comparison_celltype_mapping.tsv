@@ -1,0 +1,11 @@
+group	author_types	model	regex	status	note
+CD4	CD4	low	(?i)helper T|regulatory T|^Treg|Memory CD4\+ cytotoxic	provisional	
+CD8	CD8	low	(?i)^(?:Tem/Temra|Tem/Trm|Tcm/Naive|Trm) cytotoxic T|^CD8a|MAIT|gamma-delta	provisional	MAIT and gamma-delta T into CD8 only to match the author types; kept separate in other analyses
+Pro_CD8	Pro_CD8	low	(?i)^Cycling T cells$	provisional	
+NK	NK	low	(?i)^(?:CD16[+-] NK cells|NK cells|Transitional NK|Cycling NK cells)$	provisional	NKT, ILC3, double-negative thymocytes not mapped (dropped)
+B	B cell;B cell2	low	(?i)\bB cells?\b|plasma	provisional	
+Monocyte	Monocyte	low	(?i)^(?!non).*monocyte	provisional	
+Macro	M1	low	(?i)non-?classical monocyte	provisional	author M1 = CellTypist non-classical monocytes
+DC	DC	low	(?i)\bp?DC|dendritic	provisional	
+Platelet	Platelet	low	(?i)^(?!.*progenitor).*(?:platelet|megakaryocyte)	provisional	
+RBC	RBC	low	(?i)^(?!.*(?:phag|progenitor)).*erythro	provisional	

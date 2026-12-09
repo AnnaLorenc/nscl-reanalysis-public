@@ -1,0 +1,10 @@
+row	size_target	k	median_nhood_size	model	design	n_nhoods_tested	n_hits_sfdr_lt_0.1	n_up_in_resp	n_up_in_priR	min_spatial_fdr	n_p_lt_0.01	expected_p_lt_0.01	n_p_lt_0.05	expected_p_lt_0.05	pct_p_lt_0.05_of_tested	median_abs_log2fc
+a	5 x 28 = 140 (pipeline setting)	60	142	primary	~ group	7436	0	0	0	1.0	40	74	264	372	3.6	0.29
+b	5 x 28 = 140 (pipeline setting)	60	142	plus_ex_vivo	~ artefact_ex_vivo + group	7436	0	0	0	0.999	28	74	172	372	2.3	0.3
+c	5 x 28 = 140 (pipeline setting)	60	142	plus_irae	~ irae_any + group	7436	0	0	0	0.998	48	74	263	372	3.5	0.34
+d	10 x 28 = 280	120	287	primary	~ group	7003	0	0	0	0.997	23	70	232	350	3.3	0.26
+e	10 x 28 = 280	120	287	plus_ex_vivo	~ artefact_ex_vivo + group	7003	0	0	0	0.999	17	70	151	350	2.2	0.26
+f	10 x 28 = 280	120	287	plus_irae	~ irae_any + group	7003	0	0	0	0.985	23	70	197	350	2.8	0.31
+g	10.72 x 28 = 300	130	312	primary	~ group	6952	0	0	0	0.997	20	70	184	348	2.6	0.26
+h	10.72 x 28 = 300	130	312	plus_ex_vivo	~ artefact_ex_vivo + group	6952	0	0	0	1.0	19	70	131	348	1.9	0.25
+i	10.72 x 28 = 300	130	312	plus_irae	~ irae_any + group	6952	0	0	0	0.999	23	70	196	348	2.8	0.29

@@ -1,0 +1,224 @@
+---
+title: "02 — Data summary"
+subtitle: "GSE285888 baseline PBMC scRNA-seq, 33 NSCLC patients: patients, cell counts and composition as received"
+date: today
+format:
+  html:
+    toc: true
+    embed-resources: true
+    code-fold: true
+jupyter: scpbmc
+execute:
+  echo: false
+  warning: false
+---
+
+```{python}
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import Markdown, display
+
+from nsclc_pbmc import report as rp
+rp.set_table_prefix("2.")   # table captions: Table 2.1, 2.2, ...
+from nsclc_pbmc.utils import load_config
+
+cfg = load_config()
+sc = cfg["summary"]
+R = "../results/02_data_summary"
+pd.set_option("display.max_colwidth", 120)
+```
+
+
+Every table and plot below is drawn from the output files of the analysis scripts.
+
+**Question.** How many patients support each planned comparison, in which cell types, and how are the outcomes confounded with each other and with the clinical covariates?
+**Data.** Per-sample tables from step 01: `data/metadata/patients.tsv` (response, irAE, cells), `sex_calls.tsv`, `patients_links.tsv` + `patients_paper.tsv` (paper covariates), CellTypist count tables per sample, digitised Suppl. Fig. 1A.
+**Method.** Scripts in `analysis/02_data_summary/` (`workflow/rules/02_summary.smk`). The unit is the patient (one sample per patient); everything is descriptive.
+**Caveats.** The paper covariates come through the sample ↔ paper-patient links of step 01 (all 33 accepted, 8 of them by decision: D-007, D-012). Feasibility thresholds: `{python} sc["min_cells_per_patient_celltype"]` cells per patient × cell type, with the change at a stricter `{python} sc["min_cells_per_patient_celltype_strict"]` cells shown next to it; `{python} sc["min_patients_per_arm"]` patients per arm. Step 06 uses 50 cells only (D-041).
+
+## Summary
+
+::: {.callout-tip title="Conclusion"}
+Response × irAE: NE ⊂ severe irAE (5 of 5); mild irAE only in CR and AR; most combined response × irAE arms have 1–5 patients, so they cannot be tested as separate arms. ICI agent is associated with response (CR 6 of 7 pembrolizumab, priR 8 of 11 atezolizumab among patients with a known agent; p = 0.053) and, more weakly, with irAE (severe 5 of 6 pembrolizumab; p = 0.13). Sex vs response p = 0.063: 2 of the 3 female patients are NE (and so also severe irAE). PD-L1, histology and line of therapy show no clear association. All tests are descriptive, with expected counts below 5 in every table (below 1 for sex); covariates other than response, irAE and sex depend on the sample ↔ paper-patient links (33 accepted: 25 above the margin threshold, 8 by decision, D-007 and D-012).
+:::
+
+::: {.callout-tip title="Actions"}
+- Step 06: keep ICI agent in mind as a possible confounder of response (D-011); decide there whether to adjust for it or stratify.
+- Step 06: decide whether NE patients enter the irAE comparisons (all 5 are severe; "severe" then partly means "stopped early") (D-011).
+:::
+
+## 2.1 Patient-level design
+
+**Why.** With 33 patients, the overlap between response, irAE and the clinical covariates decides which comparisons can be separated at all.
+
+Patients per group:
+
+```{python}
+t = rp.table(f"{R}/patients_by_group.tsv", what="Patients per group", by="01_design_tables.py")
+```
+
+Response × irAE (key confounding table):
+
+```{python}
+t = rp.table(f"{R}/crosstab_response_x_irae.tsv", what="Response x irAE", by="01_design_tables.py")
+```
+
+Design matrix: one column per patient, ordered by response then irAE. White with a cross = not available.:
+
+```{python}
+rp.figure(f"{R}/figures/design_matrix.png", "Figure 2.1. Design matrix: one column per patient (response, irAE, sex from the data; other rows from the paper table via the step-01 links)", by="01_design_tables.py")
+```
+
+Outcome × covariate, patients per cell. Only covariate levels with at least `{python} sc["min_patients_per_level"]` patients are shown (where a comparison is possible); the full table, including the smaller levels and samples without covariates, is saved (pipeline output: `results/02_data_summary/crosstab_outcome_x_covariate.tsv`; column `analysable`):
+
+```{python}
+from pathlib import Path
+f = Path(f"{R}/crosstab_outcome_x_covariate.tsv")
+if f.exists():
+    ct = pd.read_csv(f, sep="\t")
+    ct = ct[ct["analysable"]]
+    order = {"response": cfg["vocab"]["response_levels"], "irae_cat": cfg["vocab"]["irae_levels"]}
+    for cov, g in ct.groupby("covariate", sort=False):
+        if g["covariate_level"].nunique() < 2:
+            display(Markdown(f"**{cov}**: fewer than two levels with enough patients, not shown."))
+            continue
+        parts = []
+        for outcome, h in g.groupby("outcome", sort=False):
+            w = h.pivot_table(index="outcome_level", columns="covariate_level", values="n_patients", aggfunc="sum")
+            w = w.reindex([lv for lv in order[outcome] if lv in w.index]).fillna(0).astype(int)
+            w.index = [f"{outcome}: {i}" for i in w.index]
+            parts.append(w)
+        display(Markdown(f"**{cov}**\n\n" + pd.concat(parts).to_markdown()))
+else:
+    rp.placeholder("Outcome x covariate", "01_design_tables.py")
+```
+
+Association tests on the same levels: is the outcome distributed differently across the covariate levels? Descriptive only, no correction for multiple tests. Fisher's exact test for 2×2 tables, chi-square otherwise (no table here is 2×2). **The p-value is the result** (small = the outcome groups differ in this covariate). The last column is a reliability warning, not a result: "yes" = at least one expected count is below 5, so the chi-square p-value is approximate. Saved (pipeline output: `results/02_data_summary/association_tests.tsv`):
+
+```{python}
+f = Path(f"{R}/association_tests.tsv")
+if f.exists():
+    at = pd.read_csv(f, sep="\t")
+    at = pd.DataFrame({
+        "outcome": at["outcome"], "covariate": at["covariate"], "levels compared": at["levels_used"],
+        "patients": at["n_patients"], "table (outcome × covariate)": at["table_shape"], "test": at["test"],
+        "p-value": at["p_value"].map(lambda p: f"{p:.3f}"),
+        "smallest expected count": at["min_expected"].round(1),
+        "p-value approximate (expected count < 5)": at["small_cells"].map({True: "yes", False: "no"}),
+    })
+    display(Markdown(at.to_markdown(index=False)))
+else:
+    rp.placeholder("Association tests", "01_design_tables.py")
+```
+
+::: {.callout-tip title="Conclusion"}
+_..._
+:::
+
+## 2.2 Cell counts and pseudobulk feasibility
+
+**Why.** Pseudobulk tests need enough cells per patient and cell type. The threshold decides which cell types and arms can be tested in 06.
+
+Cells per patient, ordered by response then irAE (dashed lines: flag limits, fewer than `{python} sc["min_cells_per_patient"]` cells or more than `{python} sc["max_fold_median"]` × the median; dotted: median). The table with the flags is saved (pipeline output: `results/02_data_summary/patients_cell_count_flags.tsv`):
+
+```{python}
+rp.figure(f"{R}/figures/cells_per_patient.png", "Figure 2.2. Cells per patient (bars coloured by response)", by="02_cell_counts.py")
+```
+
+Cells per patient × CellTypist label, `Immune_All_High` and `Immune_All_Low` (rows ordered by response / irAE, row labels coloured by response):
+
+```{python}
+rp.figure(f"{R}/figures/heatmap_patient_x_celltype_high.png", "Figure 2.3. Cells per patient x CellTypist Immune_All_High label (log10 scale; counts in the cells)", by="02_cell_counts.py")
+```
+
+```{python}
+rp.figure(f"{R}/figures/heatmap_patient_x_celltype_low.png", "Figure 2.4. Cells per patient x CellTypist Immune_All_Low label (log10 scale)", by="02_cell_counts.py")
+```
+
+Patients per arm with at least `{python} sc["min_cells_per_patient_celltype"]` cells of the cell type, by response and by irAE (arm size in the column header). **In brackets: the number at ≥ `{python} sc["min_cells_per_patient_celltype_strict"]` cells, shown only where it differs.** Bold: fewer than `{python} sc["min_patients_per_arm"]` patients (the arm fails). Cell types with no feasible patient in any arm are left out; `feasibility_by_arm.tsv` has all rows, both thresholds (column `min_cells`) and the response × irAE arms.
+
+```{python}
+from pathlib import Path
+f = Path(f"{R}/feasibility_by_arm.tsv")
+lo, hi = sc["min_cells_per_patient_celltype"], sc["min_cells_per_patient_celltype_strict"]
+if f.exists():
+    fa = pd.read_csv(f, sep="\t")
+    fa = fa[fa["comparison"].isin(["response", "irae_cat"])]
+    levels = [*cfg["vocab"]["response_levels"], *cfg["vocab"]["irae_levels"]]
+    n = fa.drop_duplicates("arm").set_index("arm")["n_patients"]
+
+    def cell(a, b):
+        txt = f"{a}" if a == b else f"{a} ({b})"
+        return f"**{txt}**" if a < sc["min_patients_per_arm"] else (f"{a} (**{b}**)" if b < sc["min_patients_per_arm"] else txt)
+
+    for model, label in [("high", "Coarse types (Immune_All_High)"), ("low", "Fine types (Immune_All_Low)")]:
+        w = {t: fa[(fa["model"] == model) & (fa["min_cells"] == t)]
+                  .pivot_table(index="celltype", columns="arm", values="n_patients_feasible")
+                  .reindex(columns=levels).fillna(0).astype(int) for t in (lo, hi)}
+        a, b = w[lo], w[hi].reindex_like(w[lo]).fillna(0).astype(int)
+        keep = a.max(axis=1) > 0
+        a, b = a[keep], b[keep]
+        order = a.min(axis=1).sort_values(ascending=False).index
+        tab = pd.DataFrame({f"{c} (n={n[c]})": [cell(x, y) for x, y in zip(a.loc[order, c], b.loc[order, c])]
+                            for c in levels}, index=order)
+        all20 = (a.min(axis=1) >= sc["min_patients_per_arm"])
+        all50 = (b.min(axis=1) >= sc["min_patients_per_arm"])
+        lost = sorted(a.index[all20 & ~all50])
+        display(Markdown(f"**{label}**: {int(all20.sum())} cell types feasible in all {len(levels)} arms at ≥ {lo} cells, "
+                         f"{int(all50.sum())} at ≥ {hi} cells"
+                         + (f" (lost at {hi}: {', '.join(lost)})" if lost else "") + ".\n\n" + tab.to_markdown()))
+else:
+    rp.placeholder("Feasibility by arm", "02_cell_counts.py")
+```
+
+`fails`: fewer than `{python} sc["min_patients_per_arm"]` feasible patients in the arm. `arm_too_small`: the arm itself has fewer patients than that, so it fails whatever the cell numbers. Failing rows only are in `feasibility_failures.tsv`.
+
+::: {.callout-tip title="Conclusion"}
+No patient outside the cell-count limits (lowest: DR_irAE_AIS 2,143, PD_LJC 2,382, DR_YBM 2,619 cells). At ≥ 20 cells per patient (main threshold, D-008), feasible in all 7 arms: coarse (Immune_All_High) types T cells, ILC (NK), B cells, monocytes; fine (Immune_All_Low) types CD16+ and CD16− NK, classical and non-classical monocytes, MAIT, naive and memory B, Treg, Tcm/naive and Tem/effector helper T, Tcm/naive, Tem/Temra and Tem/Trm cytotoxic T (13). At ≥ 50 cells the coarse types are unchanged; four fine types fail in some arms: MAIT (CR, NE, mild_mod, severe: 1 patient each), CD16− NK (NE 1 of 5, severe 2 of 7), memory B and Tcm/naive cytotoxic T (mild_mod 2 of 6 each). Partly feasible at 20 cells: DC, DC2, γδ T, age-associated B, erythroid. Not feasible: pDC, plasma cells, platelets, progenitors, macrophage labels. Combined response × irAE arms: mostly fewer than 3 patients, not usable.
+:::
+
+::: {.callout-note title="Actions"}
+- Thresholds recorded (D-008): 20 cells per patient × cell type (main), 50 (strict, reported alongside), 3 patients per arm. Step 06 uses 50 cells only (D-041).
+- In 06, results for cell types that pass at 20 but fail at 50 cells (MAIT, CD16− NK, memory B, Tcm/naive cytotoxic T) are marked as less robust.
+- Recompute feasibility on the cleaned data in 05 (count tables from clean_vN).
+:::
+
+## 2.3 Composition
+
+**Why.** Composition by outcome is the first look at the paper's Fig. 1D (response) and Suppl. Fig. S7A (irAE), and outlier patients are handed to 03.
+
+**Data source of the paper panels (top).** Not the paper's Fig. 1D or Suppl. Fig. S7A: a **reconstruction** of what they should show. Per-patient proportions of the 12 author types come from our pixel reading of the stacked bars in the paper's Suppl. Fig. 1A (`data/metadata/suppfig1A_proportions.tsv`, step 01 script `08_digitise_suppfig1A.py`, accuracy about ±0.002). Each bar is put in its response / irAE group by its number, using our transcription of Fig. 1B (`data/metadata/patients_paper.tsv`); this assumes bar "patientN" = paper PN (step 01 §1.3b, D-007).
+
+**Data panels (bottom).** Our CellTypist `Immune_All_Low` counts per sample (step 01 §1.4), grouped by response / irAE from the data; independent of the paper.
+
+**Groups.** Author types and CellTypist labels are summed into the same groups with the **provisional** paper-comparison mapping (`data/metadata/paper_comparison_celltype_mapping.tsv`). To match the author types, MAIT and γδ T cells are counted as CD8 **here only**; all other analyses keep the CellTypist labels separate. NKT, ILC3, thymocyte and progenitor labels (0.18 % of all 222,144 cells) are not mapped. The author type "low" has no counterpart and is dropped, the rest renormalised. One point = one patient.
+
+```{python}
+rp.figure(f"{R}/figures/composition_by_response.png", "Figure 2.5. Composition by response. Top: RECONSTRUCTION from our pixel reading of the paper's Suppl. Fig. 1A bars (not read from Fig. 1D), grouped by our Fig. 1B transcription. Bottom: our CellTypist data.", by="03_composition.py")
+```
+
+```{python}
+rp.figure(f"{R}/figures/composition_by_irae.png", "Figure 2.6. Composition by irAE. Top: RECONSTRUCTION from our pixel reading of the paper's Suppl. Fig. 1A bars (not read from Suppl. Fig. S7A), grouped by our Fig. 1B transcription. Bottom: our CellTypist data.", by="03_composition.py")
+```
+
+Composition outliers: robust z (median / MAD) of each `Immune_All_High` proportion above `{python} sc["composition_z"]` in absolute value. Rare cell types with a near-zero median (e.g. erythroid) give very large z for small proportions, so read the proportion next to the z:
+
+```{python}
+t = rp.table(f"{R}/composition_outliers.tsv", what="Composition outliers", by="03_composition.py")
+```
+
+::: {.callout-tip title="Conclusion"}
+The reconstructed paper proportions (Suppl. Fig. 1A bars) and our CellTypist groups agree for CD4, NK, B, monocytes and Macro. CD8 is systematically higher in our data (priR median about 0.21 vs 0.15 of the patient's cells, after dropping the author type "low"); possible causes, unverified: MAIT/γδ T counted as CD8 here, or part of the author "low" cluster being CD8 T cells. Descriptively, AR has the highest CD8 and lowest CD4 median in both. Composition outliers (D-010): erythroid in PD_SSO (10.9 % of the sample's cells) and PD_LJC (8.7 %); B cells in irAE_JMJ (19.0 %), irAE_KJY, CR_KKS and PD_KMS (about 10 % each). Robust z is inflated for near-zero types (erythroid), so the proportion is read next to z.
+:::
+
+::: {.callout-tip title="Actions"}
+- Hand the erythroid-high samples (PD_SSO, PD_LJC) and the B-high samples (irAE_JMJ, irAE_KJY, CR_KKS, PD_KMS) to 03 (contamination / sample handling).
+- Optional check: where the extra CD8 comes from (drop MAIT/γδ from CD8 and compare again).
+:::
+
+## Reproducibility
+
+```{python}
+rp.session_table(f"{R}/logs")
+```

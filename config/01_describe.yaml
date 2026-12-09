@@ -1,0 +1,84 @@
+# Step 01 data description only.
+# All files in config/ are merged by load_config() and by Snakemake; a top-level key may appear in one
+# file only. Paths are relative to the repo root. common.yaml covers steps 01-05 (step 06 gets its own workflow).
+
+# Marker genes shown in paper Suppl. Fig. 1D
+markers_suppfig1: [CD3D, CD4, CD8A, MKI67, NKG7, CD79A, C1QA, JCHAIN, CD14, CLEC10A, HBA1]
+
+# WARNING: also read by step 04 (05_build_objects.py), whose rule does not depend on this file: after a change,
+# rerun build_objects by hand (see workflow/rules/04_clean.smk)
+celltypist_cols:
+  high: celltypist_Immune_All_High
+  low: celltypist_Immune_All_Low
+  covid: celltypist_COVID19_HumanChallenge_Blood
+
+umap:
+  point_size: 0.5
+  background_cells: 60000      # grey background subsample in per-patient small multiples
+  min_frac_label: 0.005        # CellTypist labels below this overall fraction are pooled as "other" in bar plots
+
+# Check X == log1p(normalise_total(counts, 1e4)) on this many random cells
+x_reproduce_n_cells: 2000
+
+# Suppl. Fig. 1A digitisation. The image is not included in this repository: to rerun, extract it from the paper's
+# supplementary file 3 (page 1, embedded image 6; `pdfimages -f 1 -l 1 -png`) and save it at `image`. Palette = legend colours, read from the image.
+suppfig1A:
+  image: docs/paper/suppfig1A_bars.png
+  tol: 30                    # max RGB distance for a pixel to count as a palette colour
+  palette:
+    CD4: "#8DD3C7"
+    CD8: "#8DA0CB"
+    Pro_CD8: "#08306B"
+    NK: "#A6D854"
+    low: "#FB8072"
+    B cell: "#FDB462"
+    B cell2: "#B3DE69"
+    M1: "#FCCDE5"
+    Monocyte: "#D9D9D9"
+    DC: "#BC80BD"
+    Platelet: "#CCEBC5"
+    RBC: "#FFED6F"
+
+# Gene-name audit (step 06): are MT / ribosomal genes removed or renamed?
+gene_audit:
+  top_n: 10
+  patterns:
+    mito_prefix: '(?i)^mt[-._]?'
+    mito_oldnames: '(?i)^(MTND|MTCO|MTATP|MTCYB|MTRNR|MTTP|ND[1-6]L?$|COX[123]$|ATP[68]$|CYTB$)'
+    ribo_protein: '(?i)^(RP[SL]\d|RPLP\d|RPSA$)'
+    mito_ribosome_lookalikes: '(?i)^MRP[SL]'      # mitochondrial ribosome proteins: NOT the same genes
+  expected_genes: [MALAT1, B2M, TMSB4X, TMSB10, EEF1A1, TPT1, ACTB, FTL, FTH1, GAPDH, PTMA, S100A4, S100A6,
+                   S100A8, S100A9, LYZ, HLA-A, HLA-B, HLA-C, HLA-DRA, CD74, NKG7, CCL5, IL32, NEAT1, HBB, HBA1]
+  odd_name_regex: '^[A-Z0-9][A-Za-z0-9]*([-.][A-Za-z0-9]+)*$'
+
+# Sex inference per sample (step 07)
+# WARNING: xist and y_genes are also read by step 04 (01_flag_cells.py, D-026 sex-discordant flag), whose rule does
+# not depend on this file: after a change, rerun flag_cells by hand (see workflow/rules/04_clean.smk)
+sex:
+  xist: XIST
+  y_genes: [RPS4Y1, DDX3Y, UTY, KDM5D, EIF1AY, USP9Y, ZFY]
+  exclude_label_regex: '(?i)mono|macro|dendritic|\bDC\b|platelet|megakar|erythro'   # cells left out (CellTypist High labels)
+  log2_margin: 2.0                 # |log2((XIST_cpm+1)/(chrY_cpm+1))| needed for a call; otherwise 'ambiguous'
+  expected_n_female: 3             # paper Fig. 1B transcription (data/metadata/patients_paper.tsv)
+
+# Linking samples to paper patients (steps 08-09). DRAFT values.
+link:
+  celltypist_model: low
+  pseudo: 0.005                    # added to proportions before the CLR transform
+  accept_min_margin: 1.0           # min cost increase of the best alternative; never fixed, links below it accepted by decision (D-012)
+  # links accepted by decision although below accept_min_margin (link_method "decision", reason in link_note)
+  accept_by_decision:
+    PD_SKC: "D-007: P17/P18 resolved by sex (PD_KMS = P17)"
+    DR_KHT: "D-012: same patient in the constrained and the proportions-only run"
+    DR_YBM: "D-012: same patient in the constrained and the proportions-only run"
+    PD_HSC: "D-012: same patient in the constrained and the proportions-only run"
+    PD_JSJ: "D-012: same patient in the constrained and the proportions-only run"
+    PD_JWY: "D-012: same patient in the constrained and the proportions-only run"
+    PD_SBS: "D-012: same patient in the constrained and the proportions-only run"
+    PD_YJY: "D-012: same patient in the constrained and the proportions-only run"
+  expected:                        # known or by-eye links, used as checks
+    DR_irAE_AIS: P14
+    PD_irAE_LJM: P24
+    PD_SSO: P26                    # by eye, 2026-11-10
+    PD_LJC: P28                    # by eye, 2026-11-10
+    irAE_JMJ: P33                  # by eye, 2026-11-10

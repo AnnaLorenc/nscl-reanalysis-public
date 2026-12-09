@@ -1,0 +1,28 @@
+# Separate R environment for step 06 statistics: variancePartition, propeller and sccomp, edgeR.
+# Kept apart from scpbmc so R dependencies cannot change the Python environment. Files are the interface
+# (pseudobulk .tsv in, result .tsv out).
+# Create with:
+#   micromamba create -f environment/r_biology.yml
+# then pin the solved versions:  micromamba env export -n r_biology --explicit > environment/r_biology.lock.txt
+# Pins: the statistics packages and R, at the versions of the first build (2026-11-19); helpers are left free.
+# The lock file pins everything (linux-64 only). Local synthetic tests used R 4.5.2, edgeR 4.8.2,
+# variancePartition 1.40.2, speckle 1.10.0.
+name: r_biology
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.5.3                     # speckle 1.10.0 needs r-base >=4.5,<4.6
+  - bioconductor-edger=4.8.2
+  - bioconductor-limma=3.66.0
+  - bioconductor-variancepartition=1.40.2
+  - bioconductor-biocparallel=1.44.0
+  - bioconductor-speckle=1.10.0      # pulls in r-seurat and SingleCellExperiment
+  - bioconductor-sccomp=2.2.0        # depends on r-instantiate, which runs Stan through cmdstanr + CmdStan
+  - cmdstan=2.40.0                   # conda-forge; not pulled in by sccomp
+  - r-cmdstanr=0.9.0                 # conda-forge
+  - r-ggplot2
+  - r-data.table
+  - r-yaml
+  - r-dplyr
+  - r-aod                            # beta-binomial check of the L1b ratios (D-054); already in the lock (1.3.3)

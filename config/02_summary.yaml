@@ -1,0 +1,23 @@
+# Step 02 data summary only.
+# All files in config/ are merged by load_config() and by Snakemake; a top-level key may appear in one
+# file only. Paths are relative to the repo root. common.yaml covers steps 01-05 (step 06 gets its own workflow).
+
+# Thresholds (D-008, D-009).
+summary:
+  # cell counts per patient x cell type: from step 01 for the received data; point to the clean_vN tables in the freeze step (04 §4.5) and in 05
+  counts_tables: {high: results/01_data_description/annotation/counts_sample_x_high.tsv,
+                  low: results/01_data_description/annotation/counts_sample_x_low.tsv}
+  min_cells_per_patient: 2000          # flag samples below this
+  max_fold_median: 2.0                 # flag samples above this x median
+  min_cells_per_patient_celltype: 20   # pseudobulk feasibility threshold, main (20 is low, so ...)
+  min_cells_per_patient_celltype_strict: 50   # ... also report how feasibility changes at 50
+  min_patients_per_arm: 3              # an arm fails below this many feasible patients
+  composition_z: 3.5                   # |robust z| of a proportion above this flags an outlier
+  composition_min_frac: 0.005          # Immune_All_High labels below this overall fraction pooled as "other"
+  use_provisional_links: true         # use all step-01 links (accepted + not yet accepted); false = accepted only
+  design_rows: [response, irae_cat, sex, histology, pdl1, ici_agent, line_of_therapy, smoking, stage, link_status]
+  covariates: [histology, pdl1, ici_agent, line_of_therapy, sex]   # outcome x covariate tables and tests
+  min_patients_per_level: 3           # covariate levels with fewer patients are not shown or tested
+  # groups for recapitulating paper figures only (Figures 2.4/2.5): MAIT and gamma-delta T in CD8 to match the
+  # author types; other analyses keep CellTypist labels separate. PROVISIONAL.
+  paper_comparison_mapping: data/metadata/paper_comparison_celltype_mapping.tsv

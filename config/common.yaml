@@ -1,0 +1,104 @@
+# Shared configuration (all steps): seed, paths, vocabularies, colours, paper numbers.
+# All files in config/ are merged by load_config() and by Snakemake; a top-level key may appear in one
+# file only. Paths are relative to the repo root. common.yaml covers steps 01-05 (step 06 gets its own workflow).
+
+seed: 0
+
+inputs:
+  source: GEO GSE285888 (https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE285888); .h5ad files built from it (README, Inputs)
+  annotated: data/raw/annotated.h5ad
+  ingested: data/raw/ingested.h5ad
+  geo_tar: data/raw/GSE285888_RAW.tar
+  patients_paper: data/metadata/patients_paper.tsv   # read from paper Fig. 1B + Suppl. Table 1
+  celltype_mapping: data/metadata/suppfig1A_celltype_mapping.tsv   # PROVISIONAL author type -> CellTypist label groups (steps 01, 02)
+
+outputs:
+  results_01: results/01_data_description
+  results_02: results/02_data_summary
+  results_03: results/03_qc_batch
+  interim_03_cell_qc: data/interim/03_cell_qc.parquet        # per-cell QC metrics and flags (03 §3.1, §3.2)
+  interim_03_embeddings: data/interim/03_embeddings.h5ad     # obs + obsm only (03 §3.3)
+  patients: data/metadata/patients.tsv
+  data_dictionary: data/metadata/data_dictionary.tsv
+  patients_links: data/metadata/patients_links.tsv   # link to paper patient IDs (written by 09 only)
+  sex_calls: results/01_data_description/sex_calls.tsv
+  suppfig1A_proportions: data/metadata/suppfig1A_proportions.tsv
+  raw_manifest: data/raw/MANIFEST.tsv
+
+# Paper-reported numbers used for checks (Kim GD et al., JITC 2025, doi:10.1136/jitc-2025-011636)
+paper:
+  n_cells: 222144
+  n_patients: 33
+  filters: {min_genes: 200, max_genes: 5000, max_umi: 20000, max_pct_mito: 10}
+  suppfig1_cells:
+    response: {CR: 50296, AR: 42554, priR: 95458}
+    irae: {none: 141683, mild_mod: 36676, severe: 43785}
+
+# Controlled vocabularies (reference level first)
+vocab:
+  # data `SubType` -> paper response group
+  response_from_subtype: {CR: CR, DR: AR, PD: priR, irAE: NE}
+  response_levels: [priR, AR, CR, NE]
+  # data `irAE` -> controlled irAE category
+  irae_from_data: {non: none, mild_irAE: mild_mod, severe_irAE: severe}
+  irae_levels: [none, mild_mod, severe]
+
+colours:
+  response: {CR: "#E3A31B", AR: "#D35F0D", priR: "#7570B3", NE: "#9E9E9E"}
+  irae: {none: "#F2766B", mild_mod: "#1AAF4B", severe: "#5B9BF5"}
+
+# CellTypist Immune_All_High label -> lineage (03 lineage-marker checks; 05). Labels not listed -> "other"
+# (no own lineage: they are scored, but not used to set thresholds). 
+lineage_of_celltype:
+  T cells: T
+  Double-negative thymocytes: T
+  Double-positive thymocytes: T
+  ILC: NK
+  B cells: B
+  Plasma cells: plasma
+  Monocytes: monocyte
+  Mono-mac: monocyte
+  Monocyte precursor: monocyte
+  Macrophages: macrophage
+  DC: DC
+  DC precursor: DC
+  Erythroid: RBC
+  Megakaryocytes/platelets: platelet
+
+# Lineage-restricted marker genes (03 §3.2.1; shared with 05). Genes shared between lineages (NKG7, MKI67,
+# CD4, CD8A) are deliberately absent. NK, pDC and platelets have no markers here: their cells are checked for
+# other lineages' markers only. Platelet genes are a separate QC metric (03 §3.1, qc.platelet_genes).
+lineage_markers:
+  T: [CD3D, CD3E]
+  B: [CD79A, CD79B, MS4A1]
+  plasma: [JCHAIN]
+  monocyte: [CD14, LYZ, S100A8, S100A9]
+  DC: [CLEC10A]
+  macrophage: [C1QA]
+  RBC: [HBA1, HBA2, HBB]
+
+# Gene exclusion sets for HVG selection used by 03 §3.3, 04 and 05. Each set: anchored regex
+# patterns and/or explicit symbols; the resolved gene list is written by every run that uses it.
+hvg_exclude_sets:
+  tcr_bcr_vdj:
+    patterns: ['^TR[ABDG][VDJ]\d', '^IG[HKL][VJ]\d', '^IGHD\d']   # IGHD\d: D segments, not the constant gene IGHD
+  sex:
+    genes: [XIST, TSIX]
+    patterns: ['^(RPS4Y[12]|DDX3Y|UTY|KDM5D|EIF1AY|USP9Y|ZFY|NLGN4Y|TXLNGY|PRKY|TMSB4Y|SRY)$']   # chrY genes by name (no chromosome annotation in var)
+  tcr_bcr_constant:
+    genes: [TRAC, TRBC1, TRBC2, TRGC1, TRGC2, IGHM, IGKC]
+    patterns: ['^IGLC\d']
+  hemoglobin: {genes: [HBB, HBA1, HBA2]}
+  platelet: {genes: [PPBP, PF4]}
+  stress: {genes: [FOS, JUN, EGR1, DUSP1, HSPA1A, HSPA1B]}
+hvg_exclude_default: [tcr_bcr_vdj, sex, hemoglobin]   # hemoglobin: D-022 (b)
+# Cells left out of the 04 embedding and of every 06 analysis (pseudobulk builder), by clean_vN flag column (D-046):
+# cells of multiplet-dominated clusters (D-018), high nUMI/nGenes tail = likely homotypic multiplets (D-021),
+# sex-discordant cells = possible cross-sample mixture (D-026), low nUMI/nGenes tail = low-quality cells that group
+# together in the embedding (D-047). The cells stay in clean_vN (flags first, 04 §4.1).
+exclude_cell_flags: [qc_flag_multiplet_cluster, qc_flag_low_quality_high, qc_flag_sex_discordant,
+                     qc_flag_low_quality_low]
+# never removed by an exclusion set (MAIT / iNKT alpha chains and MAIT-associated beta chains)
+hvg_keep:
+  genes: [TRAV1-2, TRAJ33, TRAJ20, TRAJ12, TRAV10, TRAJ18]
+  patterns: ['^TRBV20', '^TRBV6-']

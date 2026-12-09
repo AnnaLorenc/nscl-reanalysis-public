@@ -1,0 +1,41 @@
+# Project workflow for steps 01-06. Run from the repo root:
+#   micromamba run -n scpbmc snakemake step01 --cores 4 --resources mem_gb=28   (or step02, step03; targets go BEFORE --resources, which takes several values)
+# One rules file and one config file (config/NN_<step>.yaml) per analysis step; config/common.yaml is shared.
+# Step 06 has its own rules file, config (06_biology.yaml) and targets (step06_L1, step06_permutations, step06_sccomp, step06_L1c).
+
+import glob
+import re
+from pathlib import Path
+
+for _f in ["config/common.yaml", *sorted(glob.glob("config/[0-9][0-9]*_*.yaml"))]:
+    configfile: _f
+
+_IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+nsclc_pbmc(?:\.(\w+))?[ \t]+import[ \t]+(\([^)]*\)|[^\n]+)|import[ \t]+nsclc_pbmc\.(\w+))", re.M)
+
+
+def src_modules(script):
+    """src/nsclc_pbmc modules a script imports, followed through imports between modules."""
+    todo, found = [Path(script)], set()
+    while todo:
+        for m in _IMPORT.finditer(todo.pop().read_text()):
+            names = [m.group(1) or m.group(3)] if (m.group(1) or m.group(3)) else \
+                [n.split(" as ")[0].strip() for n in m.group(2).replace("(", "").replace(")", "").split(",")]
+            for n in names:
+                f = Path(f"src/nsclc_pbmc/{n}.py")
+                if f.exists() and str(f) not in found:
+                    found.add(str(f))
+                    todo.append(f)
+    return sorted(found)
+
+
+def deps(script, step_config):
+    """Inputs every rule needs besides its data: shared + step config and the src code the script uses.
+    A change there reruns only the rules that use it."""
+    return ["config/common.yaml", step_config, *src_modules(script)]
+
+
+include: "rules/01_describe.smk"
+include: "rules/02_summary.smk"
+include: "rules/03_qc.smk"
+include: "rules/04_clean.smk"
+include: "rules/06_biology.smk"

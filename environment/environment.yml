@@ -1,0 +1,34 @@
+name: scpbmc
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  # core
+  - numpy
+  - pandas
+  - scipy
+  - scanpy
+  - anndata
+  - matplotlib
+  - seaborn
+  - pyarrow
+  - pyyaml
+  # workflow + tooling
+  - jupyterlab
+  - ipykernel
+  - jupytext
+  - nbstripout
+  - ruff
+  - black
+  - pytest
+  - quarto                    # step reports (reports/*.qmd)
+  - pip:
+      - snakemake>=8          # bioconda only, not on conda-forge
+      - scvi-tools
+      - decoupler
+      - pydeseq2
+      - celltypist
+      - scib-metrics
+      - harmonypy             # 03 §3.3.2 paper-like arm (bioconda only, not on conda-forge)
+      - snakemake-executor-plugin-googlebatch

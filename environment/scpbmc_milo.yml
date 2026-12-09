@@ -1,0 +1,38 @@
+# scpbmc + pertpy, for 06 L1c Milo (D-048): the pertpy cross-check of src/nsclc_pbmc/milo.py (tests/test_milo.py)
+# and, if ever run, the PyDESeq2 sensitivity test through pertpy. The main L1c path runs in scpbmc. Separate so that scpbmc stays
+# unchanged. Lock: scpbmc_milo.lock.yml, scpbmc_milo.conda-explicit.txt, scpbmc_milo.requirements.lock.
+name: scpbmc_milo
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  # core
+  - numpy
+  - pandas
+  - scipy
+  - scanpy
+  - anndata
+  - matplotlib
+  - seaborn
+  - pyarrow
+  - pyyaml
+  # workflow + tooling
+  - jupyterlab
+  - ipykernel
+  - jupytext
+  - nbstripout
+  - ruff
+  - black
+  - pytest
+  - quarto                    # step reports (reports/*.qmd)
+  - pip:
+      - snakemake>=8          # bioconda only, not on conda-forge
+      - scvi-tools
+      - decoupler
+      - pydeseq2
+      - celltypist
+      - scib-metrics
+      - harmonypy             # 03 §3.3.2 paper-like arm (bioconda only, not on conda-forge)
+      - snakemake-executor-plugin-googlebatch
+      - pertpy==1.0.3         # 06 L1c Milo (D-048)

@@ -1,0 +1,4 @@
+file	md5	size_bytes	source	date_added
+GSE285888_RAW.tar	6b73d0507db2c573fbbea406e5376fee	515512320	https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE285888	2026-11-10
+annotated.h5ad	916b02c3bcb68b9f33a21e68ad865eea	2269676899	built from GSE285888_RAW.tar (README, Inputs)	2026-11-10
+ingested.h5ad	05b7cad4711f32ae0c8ac0f307920334	1131667216	built from GSE285888_RAW.tar (README, Inputs)	2026-11-10

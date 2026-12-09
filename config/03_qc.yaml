@@ -1,0 +1,112 @@
+# Step 03 QC and batch-effect checks only.
+# All files in config/ are merged by load_config() and by Snakemake; a top-level key may appear in one
+# file only. Paths are relative to the repo root. common.yaml covers steps 01-05 (step 06 gets its own workflow).
+# Nothing in step 03 filters or corrects: every threshold below only FLAGS. All values PROVISIONAL (2026-11-13).
+
+qc:
+  # §3.1 cell-level metrics (from raw counts)
+  hb_genes: [HBA1, HBA2, HBB]
+  platelet_genes: [PPBP, PF4]
+  platelet_check_gene: ITGA2B      # platelet-specific check gene 
+  malat1_gene: MALAT1
+  # a cell is "high" for a mostly-zero fraction above these cut-offs (fraction of the cell's UMIs)
+  hb_high_frac: 0.01
+  platelet_high_frac: 0.005
+  # MAD flags per sample x Immune_All_High cell type, both tails, on log1p(nUMI), log1p(nGenes), MALAT1 fraction
+  # WARNING: mad_n and mad_min_cells are also read by step 04 (01_flag_cells.py, MALAT1 flags), but rule flag_cells
+  # does not depend on this file: after a change, rerun it by hand (see workflow/rules/04_clean.smk)
+  mad_n: 4
+  mad_min_cells: 30                # sample x cell type groups with fewer cells are not flagged (too few for a MAD)
+  mad_metrics: [log1p_n_umi, log1p_n_genes, frac_malat1]
+  heatmap_min_cells: 20            # sample x cell type medians from fewer cells are greyed out
+  hexbin_max_cells: 222144         # all cells; lower to subsample the scatter plots
+  lineages_violin: [T cells, ILC, B cells, Monocytes]
+  # MALAT1 within Immune_All_Low T-cell subsets by response (agreed 2026-11-17): a sample x subset median needs
+  # this many cells; a subset is tested when at least `malat1_subset_min_samples` samples have such a median
+  malat1_subset_min_cells: 20
+  malat1_subset_min_samples: 25
+
+# §3.2.1 lineage-marker table (markers and label -> lineage in common.yaml)
+lineage:
+  # score = mean log1p(CP10k) of the lineage's markers. "detected" (ambient reading) = any UMI of the markers.
+  # "positive" (multiplet reading) = above this quantile of the score in the lineage's OWN cells, with a floor:
+  positive_quantile: 0.10
+  min_positive: 0.5
+  min_own_cells: 100               # lineages with fewer own cells (e.g. macrophage, 14) use the fallback
+  fallback_positive: 1.0
+  # lineage pairs that share markers biologically, not counted as conflicts (my addition, to confirm):
+  related_pairs: [[monocyte, DC], [monocyte, macrophage], [DC, macrophage], [B, plasma]]
+  inspect_labels: [Macrophages, Cycling cells, Mono-mac]   # inspect "Macrophages", CD8_Pro, small clusters
+
+# DecontX: skipped in step 03 (needs R + celda); see step 04
+
+# §3.3 embedding, clustering (diagnostics only)
+embedding:
+  n_hvg: 2000
+  scale_clip: 10                   # z-scale and clip; `scale: false` arm not run here
+  n_pcs: 21                        # D-013 (2026-11-17): elbow flat from ~15-20 PCs; same as the paper
+  pcs_scan: [15, 17, 19, 21, 23, 25, 27, 29]
+  elbow_n_pcs: 50                  # PCs computed for the elbow plot
+  n_neighbors: 15
+  resolutions: [0.1, 0.2, 0.4, 0.6, 0.8, 1.0, 1.5, 2.0]
+  pcs_scan_resolution: 1.0         # resolution at which the PC scan is compared (ARI against n_pcs)
+  low_resolution: 0.2              # lineages
+  high_resolution: 1.0             # fine clusters
+  subsample_frac: 0.8
+  subsample_n: 3                   # subsamples for cluster stability (ARI), at low and high resolution
+  paper:
+    n_hvg: 2000
+    flavor: seurat
+    regress_out: [n_umi, n_genes]  # no % mito available
+    n_pcs: 21
+    harmony_key: sample_id
+    target_n_clusters: 11          # paper: Louvain res 0.4 gave 11 major types; we match the cluster number
+    resolutions: [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6]
+
+# §3.3.4 batch (patient) effects
+batch:
+  metric_max_cells_per_type: 20000 # subsample per major cell type for iLISI / silhouette
+  metric_celltypes: [T cells, ILC, B cells, Monocytes]
+  # LISI: effective number of samples among a cell's neighbours, at two neighbourhood sizes (perplexity; scib
+  # uses 3 x perplexity neighbours). Reference = the same with sample_id shuffled within the cell type.
+  lisi_perplexities: [30, 100]
+  n_pcs_r2: 21                     # PCs for variance explained by sample / response / irAE / sex
+  pseudobulk_min_cells: 20         # patient x major cell type pseudobulks from fewer cells are left out
+  pseudobulk_n_pcs: 5
+
+# §3.4 ex vivo artefact signatures
+artefact:
+  gene_sets:
+    # ex vivo activation signature genes: Marsh et al., Nat Neurosci 2022;25:306-316 (doi:10.1038/s41593-022-01022-8),
+    # as used for PBMC by Andriamboavonjy et al., Sci Rep 2023;13:23086 (doi:10.1038/s41598-023-49611-2; the paper
+    # writes NFKB1A, read as NFKBIA). Replaces the unsourced immediate_early list (2026-11-26, D-040)
+    ex_vivo_activation_marsh: [JUNB, JUN, FOS, DUSP1, NFKBIA, ZFP36, DDIT4, CXCR4, CCL4]
+    heat_shock: [HSPA1A, HSPA1B, HSPA8, HSP90AA1, DNAJB1]
+    monocyte_inflammatory: [IL1B, CXCL8, CXCL2, CCL3, EREG, TNF]   # the paper's severe-irAE monocyte genes
+    
+  # gene-set files (one symbol per line), md5 and source in data/external/MANIFEST.tsv
+  gene_set_files:
+    massoni_badosa_storage_up: data/external/massoni_badosa_2020_pbmc_storage_up.txt      # 67 genes up after > 2 h at RT
+    massoni_badosa_storage_down: data/external/massoni_badosa_2020_pbmc_storage_down.txt  # 181 genes down
+    hallmark_hypoxia: data/external/msigdb_hallmark_hypoxia.txt
+    hallmark_tnfa_nfkb: data/external/msigdb_hallmark_tnfa_signaling_via_nfkb.txt
+  min_genes_present: 3
+  min_cells: 20                    # sample x cell type scores from fewer cells are left out
+
+# §3.5 identity
+identity:
+  xist_detect_counts: 1            # cell counts as XIST+ / chrY+ with at least this many UMIs
+  mixture_frac: 0.05               # flag a male sample with more XIST+ cells than this (and vice versa for chrY)
+
+# Issue-register drafting (08): a sample metric is flagged when its robust z exceeds this
+issues:
+  sample_z: 3.5
+  outcome_p: 0.05                  # Kruskal-Wallis p (uncorrected; BH shown) for "associated with outcome" (agreed 2026-11-17)
+  # ambient-RNA signals by marker lineage: a sample is raised on a signal when any of its metrics is an outlier;
+  # raised on >= 2 signals -> "high ambient RNA" entry, on one -> "ambient RNA raised on one marker lineage"
+  ambient_signals:
+    haemoglobin: [frac_non_rbc_with_hb_detected, frac_cells_hb_high_non_rbc]
+    monocyte: [frac_lymphoid_with_monocyte_markers]
+  rbc_celltype: Erythroid          # 02 composition outliers of this label (positive z) form the "many RBCs" entry
+  exclude_metrics: [artefact_monocyte_inflammatory]   # paper finding, not QC: no register rule
+  no_outcome_test: [frac_sex_discordant_cells]        # no outcome test and no outlier rule: the mixture rule covers it

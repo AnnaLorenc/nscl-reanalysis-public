@@ -1,0 +1,230 @@
+# Step 06: all settings (D-039). Read by load_config() (Python) and load_cfg() (R/pseudobulk_io.R). Paths relative to
+# the repo root. Choices are summarised in docs/methods.md (D-nnn).
+
+biology06:
+  # Frozen input (06 B0, 04 §4.5): the md5 must match data/processed/MANIFEST.tsv, or the builder stops.
+  freeze_object: data/processed/clean_v2.h5ad
+  freeze_manifest: data/processed/MANIFEST.tsv
+  # Per-sample ex vivo artefact scores from step 03 (D-027: sensitivity covariates); column -> name in 06 tables.
+  # ex_vivo_activation_marsh replaces the unsourced immediate_early score (D-040).
+  artefact_scores: results/03_qc_batch/artefact/artefact_scores_by_sample.tsv
+  artefact_columns:
+    ex_vivo_activation_marsh: artefact_ex_vivo
+    hallmark_hypoxia: artefact_hypoxia
+    storage_score: artefact_storage
+    hallmark_tnfa_nfkb: artefact_tnf_nfkb
+
+  # L0 shared input (no contrast): pseudobulk builder and cell-type hierarchy
+  pseudobulk_dir: results/06_biology/L0_shared/pseudobulk   # layout: src/nsclc_pbmc/pseudobulk.py
+  build_levels: [Immune_All_High, Immune_All_Low] # the builder writes both levels
+  # Contrast-specific results: <results_dir>/<contrast>/<level>_min<n>/<layer>/
+  results_dir: results/06_biology
+
+  # Contrasts (D-038): groups of response labels; one contrast per fit, only its patients enter the model.
+  # Effects are num relative to den (> 0 = higher in num). NE is in no contrast.
+  contrasts:
+    resp_vs_priR: {num: resp, den: priR, groups: {resp: [CR, AR], priR: [priR]}}   # primary (D-038)
+    CR_vs_priR: {num: CR, den: priR, groups: {CR: [CR], priR: [priR]}}             # exploratory
+  contrasts_run: [resp_vs_priR]                   # contrasts Snakemake runs; the first is the default of the scripts
+
+  # Variants (D-034): every L1 analysis runs for each CellTypist level x minimum cells per profile
+  levels: [Immune_All_High]                       # default level of a single-script run
+  min_cells_profile: 50                           # only 50 run now; D-008 main threshold is 20 (50 = strict)
+  variants:
+    levels: [Immune_All_High, Immune_All_Low]
+    min_cells: [50]                               # 20 (D-008 main) not run now
+  min_patients_per_arm: 3                         # D-008; a cell type is tested only with >= this many profiles per group
+
+  # edgeR::filterByExpr rule (defaults); once per cell type on the primary profile set, same genes for every model.
+  gene_filter: {min_count: 10, min_total_count: 15, large_n: 10, min_prop: 0.7}
+  flag_gene_sets: [tcr_bcr_vdj]                   # from hvg_exclude_sets (common.yaml): tested but flagged
+
+  # Sensitivity models (06 B3) for L1b and L1d. irae_any = irAE category not "none". Artefact scores (D-027): one per
+  # model. No sex model: one woman among the 28 patients of resp_vs_priR.
+  models:
+    primary: {covariates: [], exclude_samples: []}
+    plus_irae: {covariates: [irae_any], exclude_samples: []}
+    no_DR_KYG: {covariates: [], exclude_samples: [DR_KYG]}   # D-003
+    plus_ex_vivo: {covariates: [artefact_ex_vivo], exclude_samples: []}
+    # plus_hypoxia, plus_storage, plus_tnf_nfkb (one per artefact score, D-027) not run: of the artefact scores only
+    # the ex vivo activation score is used
+    # irAE and the handling proxy together (D-036; proxy = ex vivo activation score since D-040)
+    plus_irae_ex_vivo: {covariates: [irae_any, artefact_ex_vivo], exclude_samples: []}
+  # Models fitted in L1b and L1d and shown in the report (the others above stay defined, not run): the primary model,
+  # and + ex vivo activation score as a check of the primary findings (D-049)
+  models_run: [primary, plus_ex_vivo]
+
+  # L1d PyDESeq2. alpha: FDR for hits (D-035). n_perm: group-label permutations among patients, for perm_models
+  # (primary only, D-049); each permutation's Wald statistics are saved per gene (needed by L2b).
+  # n_cpus: cores of one model fit. perm_workers: permutations fitted in parallel, one core each (labels drawn first,
+  # so the results do not depend on the number of workers); also the Snakemake threads of the permutation rule.
+  pydeseq2: {n_cpus: 4, shrink: true, alpha: 0.1, n_perm: 100, perm_models: [primary], perm_workers: 8,
+             # cell types not tested in L1d, per level (D-051): the coarse T-cell profile sums subsets too different
+             # in expression (CD4, CD8, Treg, MAIT, ...) to read a difference as DE; its subsets are tested at
+             # Immune_All_Low. Still in L1a and L1b.
+             skip_cell_types: {Immune_All_High: [T cells]}}
+
+  # L0c resource snapshot (written once to data/external/, md5 in MANIFEST.tsv).
+  # Full tables are stored; cuts (set size, PROGENy top genes) are applied when scoring (L2b), not in the snapshot.
+  resources:
+    files:
+      progeny: data/external/progeny_human.tsv.gz       # decoupler op.progeny (OmniPath), all genes with weight + padj
+      collectri: data/external/collectri_human.tsv.gz   # decoupler op.collectri (OmniPath), signed TF -> target
+      hallmark: data/external/msigdb_hallmark_omnipath.tsv.gz   # decoupler op.hallmark (OmniPath copy of MSigDB H)
+      go_bp: data/external/msigdb_go_bp_omnipath.tsv.gz # OmniPath MSigDB table, collection go_biological_process
+      gene_annotation: data/external/hgnc_complete_set.txt   # HGNC complete set (HGNC)
+    hgnc_url: https://storage.googleapis.com/public-download-files/hgnc/tsv/tsv/hgnc_complete_set.txt
+
+  # L2 interpretation. Names of models/contrasts are
+  # never written here except as roles; L2 discovers them from the L1 outputs.
+  l2:
+    hit_models: null              # null = pydeseq2.perm_models; the first entry is the primary model
+    layer_dirs: {L1d: L1d_de, L1b: L1b_composition, L1a: L1a_variance,   # 061 dev run: R3_de, R2_composition, R1_variance
+                 L1b_ratios: L1b_ratios}   # ratios: one folder per contrast (<l1-dir>/L1b_ratios), not per variant (D-054)
+    nuisance_sets:                # flag name -> key path in the merged config; inline list or gene-set file; no search
+      ex_vivo_activation_marsh: artefact.gene_sets.ex_vivo_activation_marsh   # config/03_qc.yaml (D-040)
+      heat_shock: artefact.gene_sets.heat_shock                               # config/03_qc.yaml
+      hallmark_hypoxia: artefact.gene_set_files.hallmark_hypoxia              # config/03_qc.yaml (file)
+      hallmark_tnfa_nfkb: artefact.gene_set_files.hallmark_tnfa_nfkb          # config/03_qc.yaml (file)
+      sex: hvg_exclude_sets.sex                                               # config/common.yaml
+      hemoglobin: hvg_exclude_sets.hemoglobin                                 # config/common.yaml (D-022 b)
+      platelet: hvg_exclude_sets.platelet                                     # config/common.yaml
+      ambient_genes: clean.ambient_genes                                      # config/04_clean.yaml (D-022)
+    origin_ratio: 3               # flag if another type has >= 3x the mean CPM (L2a item 7); convention
+    loo_flag: {sign_flip: true, shrink_frac: 0.5}   # leave-one-patient-out flags (D-043)
+    resources: [progeny, collectri, hallmark, go_bp]
+    set_size: [15, 500]           # tested genes per set
+    gsea_resources: [hallmark, go_bp]
+    progeny_top: 500              # per pathway: top 500 by padj among padj < 0.05 genes, fewer if fewer significant
+                                  # (Trail 202, WNT 273); never padj >= 0.05 (decoupler 2.2.0 default: no cut)
+    z_top: 20                     # GO BP, CollecTRI: top sets per cell type x model x direction by |z|, no p-values
+    alpha: 0.1                    # FDR threshold for L2b sets only (D-035); L2a hits use pydeseq2.alpha
+    # L2b (D-050). Values below marked "convention" are starting values, not evidence.
+    z_rank_resources: [go_bp, collectri]   # reported as top z_top by |z| (no p-values); the others: empirical p + BH
+    nuisance_match_jaccard: 0.9   # a resource set whose genes match a nuisance set this closely is not scored (convention)
+    driver_top: 10                # driver genes listed per reported set (convention)
+    nuisance_driver_share: 0.5    # set marked nuisance-driven if >= this share of its drivers are nuisance genes; rescored without them (convention)
+    go_group_jaccard: 0.5         # reported GO BP terms grouped when their tested genes overlap this much (convention)
+    irae_column: irae_any         # patient_meta column correlated with per-patient activity (with the artefact_* columns)
+    # L2d synthesis (D-052): labels robust / model-dependent / exploratory
+    systemic_min_types: 3         # a set reported in the same direction in >= this many coarse cell types = systemic
+    heatmap_top: 30               # sets shown per heatmap for the z-ranked resources (by max |score| over cell types; convention)
+    # Themes: reported sets of one cell type grouped by their leading genes
+    # (targets pushing the score with |Wald stat| >= lead_min_abs_stat), overlap = shared / smaller set; all conventions
+    theme: {lead_min_abs_stat: 2, min_overlap: 0.5, min_shared: 3}
+    # Artefact robustness per finding: (1) effect kept in the artefact-adjusted model;
+    # (2) not a nuisance gene / not nuisance-driven; (3) per-patient Spearman |rho| with the artefact score within groups
+    # < max_abs_rho (3 is the minimum check; 0.5 arbitrary). 061 dev run: --artefact-model plus_immediate_early --artefact-score artefact_immediate_early
+    # (more transparent version): (1) effect kept in the adjusted model (adjusted / primary) >= 0.5;
+    # (3) rho computed within groups (the score differs between groups, D-040); plots of the top plot_top findings
+    artefact_check: {model: plus_ex_vivo, score: artefact_ex_vivo, max_abs_rho: 0.5, min_effect_kept: 0.5,
+                     plot_top: {sets: 3, genes: 2}}
+    # Candidate sources a-g per finding:
+    # d (shared with irAE) is checked with this model when it is in the L1 outputs (not in models_run now, D-049);
+    # c (earlier treatment, incl. steroids): resource sets whose activity looks glucocorticoid-like (named in the text only)
+    irae_model: plus_irae
+    glucocorticoid_sets: {collectri: [NR3C1]}
+    report_levels: [Immune_All_Low]   # level shown in the L2 reports (Immune_All_Low min50 only)
+
+  # L1b composition
+  composition:
+    alpha: 0.1                                    # FDR for hits, propeller and sccomp (as L1d, D-035)
+    non_immune_types: [Platelets, Erythrocytes]   # ⚠ check against the cell_counts.tsv columns; left out of the denominator (D-053)
+    n_perm: 100
+    sccomp_cores: 4
+
+  # L1b ratios of cell-type groups (D-054). One level, every
+  # patient of the contrast; results per contrast in <results_dir>/<contrast>/L1b_ratios/ (no cell-count variant).
+  # A group lists CellTypist labels or other group names (expanded); a group name must not equal a label, and a label
+  # must not be on both sides of one row. Methods (script header of 03_ratios.R):
+  #   1 primary, every row: per patient log((num + 0.5) / (den + 0.5)), one limma fit over all rows (models_run,
+  #     eBayes robust, BH over all rows of a model, hit FDR < composition.alpha); permutation (composition.n_perm,
+  #     primary model).
+  #   2 sister groups (subcompositions): each child vs the other children = logit(child share of the parent); expanded
+  #     into rows <name>__<child> of the same fit; rows of one parent are one block (shares add up to 1).
+  #   3 check, every row: beta-binomial GLM (aod::betabin) on cbind(num, den) ~ group (+ covariates), BH over rows;
+  #     rows flagged small_count are the ones where method 3 is the one to trust.
+  # Labels: Immune_All_Low cell_counts.tsv columns (L0 build of 2026-12-01).
+  composition_ratios:
+    level: Immune_All_Low
+    groups:
+      # --- T cells ---
+      Treg:          [Regulatory T cells, Treg(diff)]
+      CD4_naive:     [Tcm/Naive helper T cells]          # CellTypist puts Tcm together with naive
+      CD4_memory:    [Tem/Effector helper T cells, Tem/Effector helper T cells PD1+,
+                      Type 1 helper T cells, Type 17 helper T cells, Follicular helper T cells]
+      CD4_Tconv:     [CD4_naive, CD4_memory]
+      CD4:           [CD4_Tconv, Treg]
+      CD8_naive:     [Tcm/Naive cytotoxic T cells]       # Tcm together with naive, as for CD4
+      CD8_memory:    [Tem/Temra cytotoxic T cells, Tem/Trm cytotoxic T cells, Trm cytotoxic T cells]
+      CD8:           [CD8_naive, CD8_memory]
+      MAIT_cells:    [MAIT cells]
+      gamma_delta_T: [gamma-delta T cells, CRTAM+ gamma-delta T cells]
+      # --- NK, B, myeloid ---
+      NK_CD16pos:    [CD16+ NK cells]                    # cytotoxic, CD56dim
+      NK_CD16neg:    [CD16- NK cells]                    # CD56bright, cytokine-producing
+      NK:            [NK_CD16pos, NK_CD16neg, NK cells]
+      B_naive:       [Naive B cells]
+      B_memory:      [Memory B cells, Age-associated B cells]
+      B:             [B_naive, B_memory, B cells]
+      Mono_classical:    [Classical monocytes]
+      Mono_nonclassical: [Non-classical monocytes]
+      Mono_all:      [Mono_classical, Mono_nonclassical, Monocytes]
+      Lymphocytes:   [CD4, CD8, NK, B, MAIT_cells, gamma_delta_T]
+    # Ambiguous labels, in no group (documentation; the script stops if one of them is in a group). Labels listed
+    # neither here nor in a group are not counted; the script writes them to ratios_unlisted_labels.tsv.
+    unassigned:
+      a: [Memory CD4+ cytotoxic T cells]         # CD4 by lineage, CD8-like by function
+      b: [Cycling T cells]                       # CD4 and CD8 mixed
+      c: [NKT cells]                             # unconventional T
+      d: [CD8a/a, CD8a/b(entry), T(agonist)]     # thymic or unconventional labels, unlikely in PBMC
+      e: [Double-negative thymocytes, Double-positive thymocytes]   # thymic: probably annotation noise
+      f: [Cycling NK cells, Transitional NK]     # NK, but neither CD16+ nor CD16-
+      g: [Plasma cells, Plasmablasts]            # B lineage, not naive/memory
+      h: [DC1, DC2, DC3, pDC, Mono-mac]          # small counts; no ratio proposed
+    # Ratios num / den: effect > 0 = the ratio is higher in the contrast's num group.
+    # r2 (Tconv / Treg) dropped: the same test as s3_CD4_state__Treg with the sign flipped.
+    ratios:
+      - {name: r1_CD4_CD8,             num: CD4,            den: CD8}
+      - {name: r3_CD4_naive_memory,    num: CD4_naive,      den: CD4_memory}
+      - {name: r4_CD8_naive_memory,    num: CD8_naive,      den: CD8_memory}
+      - {name: r5_NK_CD16pos_CD16neg,  num: NK_CD16pos,     den: NK_CD16neg}
+      - {name: r6_B_naive_memory,      num: B_naive,        den: B_memory}
+      - {name: r7_Mono_class_nonclass, num: Mono_classical, den: Mono_nonclassical}
+      - {name: r8_Mono_Lymph,          num: Mono_all,       den: Lymphocytes}   # PBMC version of the MLR
+    # Sister groups (method 2): parent = union of the children; each child becomes a row <name>__<child>.
+    subcompositions:
+      - {name: s2_T_lineage, children: [CD4, CD8, MAIT_cells, gamma_delta_T]}   # conventional vs unconventional T
+      - {name: s3_CD4_state, children: [CD4_naive, CD4_memory, Treg]}           # each as share of CD4
+    min_cells_pair: 50      # per patient, num + den; patients below are left out of that row
+    # Small-count flag: median over the row's patients of num or of den below this (20).
+    small_count: {median_below: 20}
+
+  # L1a variance partitioning, on the patients of the contrast (D-030); variable `group` = the contrast groups.
+  # Missing or constant variables are dropped (logged). sex left out: one woman in resp_vs_priR.
+  varpart:
+    variables: [group, irae_cat, artefact_ex_vivo, log_n_cells]   # only the ex vivo artefact score
+    random: [group, irae_cat]                     # categorical = random effect (variancePartition recommendation ⚠)
+    n_perm: 200                                   # group labels permuted among patients
+    fit_genes: 2000                               # most variable genes (log-CPM, after the filter, without the
+                                                  # pca_exclude_sets genes): main fit AND permutations
+    pca_genes: 2000                               # most variable genes (log-CPM) for the PCA cross-check
+    # genes left out of the PCA (sets of hvg_exclude_sets in common.yaml, minus hvg_keep; 04 §4.3.2 rule for every
+    # PCA; same as hvg_exclude_default, incl. hemoglobin by D-022 (b)). Resolved list:
+    # <pseudobulk_dir>/pca_excluded_genes.tsv (written by L0).
+    pca_exclude_sets: [tcr_bcr_vdj, sex, hemoglobin]
+    n_pcs: 10
+    cores: 4
+
+  # L1c Milo neighbourhood differential abundance (D-044, D-045, D-048). One run per contrast
+  # (no CellTypist level or cell-count variant); results in <results_dir>/<contrast>/L1c_milo/.
+  milo:
+    embedding: data/processed/clean_v2_embedding_v3.h5ad   # 04 embedding v3 (D-047); md5 checked against freeze_manifest
+    use_rep: X_pca_harmony                        # all stored PCs (21)
+    k_grid: {start: 30, step: 10, max: 100}       # smallest k with median neighbourhood size >= size_factor x patients;
+    size_factor: 5                                # if none up to max: max, with a warning
+    prop: 0.05                                    # share of cells sampled as index cells (miloR vignette: 0.05 > 30k cells)
+    label_levels: [Immune_All_High, Immune_All_Low]   # neighbourhood annotation (majority CellTypist label)
+    alpha: 0.1                                    # spatial FDR for hits (as L1b/L1d, D-035)
+    models: [primary]                             # first run: primary only; others on request
+    n_perm: 100                                   # group-label permutations, second step (--n-perm), primary model

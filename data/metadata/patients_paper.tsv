@@ -1,0 +1,34 @@
+paper_patient_id	response	data_SubType	irae_cat	irae_grade	irae_types	sex	smoking	ici_class	ici_agent	stage	pdl1	histology	prior_regimen	sample_id	source
+P01	CR	CR	mild_mod	G1	Hepatitis	M	current	aPD-1	pembrolizumab	IVB	high	Adeno	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P02	CR	CR	mild_mod	G1	Hepatitis, fever	M	never	aPD-1	pembrolizumab	IVA	high	Adeno	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P03	CR	CR	none	none		M	former	aPD-1	pembrolizumab	IIIC	high	SqCC	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P04	CR	CR	none	none		M	former	aPD-1	pembrolizumab	IVA	high	SqCC	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P05	CR	CR	mild_mod	G2	Drug eruption	M	former	aPD-L1	atezolizumab	IVA	no	Adeno	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P06	CR	CR	none	none		M	former	aPD-1	pembrolizumab	IVA	high	Adeno	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P07	CR	CR	mild_mod	G1	Hepatitis	M	former	aPD-1	pembrolizumab	IVA	high	SqCC	none_1st_line		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P08	AR	DR	none	none		M	current	aPD-1	pembrolizumab	IIIC	high	SqCC	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P09	AR	DR	mild_mod	G2	Colitis, Hypothyroidism, Drug eruption	M	former	aPD-1	pembrolizumab	IVB	high	NSCLC_NOS	none_1st_line		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P10	AR	DR	mild_mod	G1	Drug eruption	M	former	aPD-L1	atezolizumab	IIIB	no	Adeno	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P11	AR	DR	none	none		M	former	aPD-L1	atezolizumab	IVB	no	Adeno	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P12	AR	DR	none	none		M	former	aPD-L1	atezolizumab	IVA	low	Adeno	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P13	AR	DR	none	none		M	former	aPD-1	nivolumab	IIIB	high	SqCC	car-pac		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P14	AR	DR	severe	G4	Bullous pemphigoid	M	current	aPD-1	pembrolizumab	IVB	high	Adeno	none_1st_line	DR_irAE_AIS	Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P15	AR	DR	none	none		M	current	aPD-L1	atezolizumab	IVA	no	NSCLC_NOS	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P16	priR	PD	none	none		M	former	aPD-1	pembrolizumab	IVB	high	Adeno	none_1st_line		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P17	priR	PD	none	none		F	former	aPD-1	pembrolizumab	IIIC	high	Adeno	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P18	priR	PD	none	none		M	never	aPD-L1	atezolizumab	IVA	no	Adeno	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P19	priR	PD	none	none		M	former	aPD-L1	atezolizumab	IVA	high	Adeno	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P20	priR	PD	none	none		M	former	aPD-L1	atezolizumab	IIIA	no	SqCC	none_1st_line		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P21	priR	PD	none	none		M	former	aPD-L1	atezolizumab	IVB	no	Adeno	car-pac		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P22	priR	PD	none	none		M	former	aPD-L1	atezolizumab	IVA	high	Adeno	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P23	priR	PD	none	none		M	never	aPD-1	pembrolizumab	IVA	high	Adeno	none_1st_line		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P24	priR	PD	severe	G3	Pneumonitis	M	former	aPD-1	nivolumab	IVB	high	NSCLC_NOS	car-gem	PD_irAE_LJM	Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P25	priR	PD	none	none		M	former	aPD-L1	atezolizumab	IIIC	low	NSCLC_NOS	car-pac		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P26	priR	PD	none	none		M	former	aPD-L1	atezolizumab	IVA	low	SqCC	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P27	priR	PD	none	none		M	former	NA	NA	IIIB	no	Adeno	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P28	priR	PD	none	none		M	former	aPD-L1	atezolizumab	IVB	no	SqCC	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P29	NE	irAE	severe	G4	Pneumonitis	M	former	aPD-1	pembrolizumab	IVA	high	SqCC	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P30	NE	irAE	severe	G3	Hepatitis, Mucositis, General weakness	M	current	aPD-1	pembrolizumab	IVB	high	Adeno	none_1st_line		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P31	NE	irAE	severe	G3	Pneumonitis, Hepatitis	M	former	aPD-L1	atezolizumab	IVB	low	Adeno	cis-pem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P32	NE	irAE	severe	G3	Fever, Confusion	F	former	aPD-1	pembrolizumab	IVA	high	SqCC	car-gem		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1
+P33	NE	irAE	severe	G4	Pneumonitis	F	former	aPD-1	pembrolizumab	IIIB	high	SqCC	none_1st_line		Fig 1B (main paper, read from figure); irAE types/grades: Suppl. Table 1

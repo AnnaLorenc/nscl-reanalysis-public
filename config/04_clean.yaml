@@ -1,0 +1,82 @@
+# Step 04: resolving identified issues.
+# Decisions D-018 to D-024. Flags first, subset second:
+# every flag is a column on all 222,144 cells; `remove: true` flags define qc_remove (cells left out of clean_vN).
+clean:
+  # paths here, not in common.yaml: a change to common.yaml reruns every rule of 01-03
+  results: results/04_cleaning
+  interim_cell_flags: data/interim/04_cell_flags.parquet    # per-cell qc_flag_* columns and qc_remove
+  processed_dir: data/processed                            # flagged_vN.h5ad, clean_vN.h5ad, MANIFEST.tsv
+  object_version: 2                                        # new version for any change; objects are never overwritten
+                                                           # v1: flags only; v2: stale response colours dropped (no DecontX layer, D-025)
+  decontx_dir: data/interim/04_decontx                     # per-sample counts in (02_export_counts) and corrected counts out (03_decontx.R)
+  decontx_threads: 2                                       # cores per sample job; snakemake --cores sets samples at once
+  flags:
+    # name: decision id, issue (03 register id or 03 section), whether the flag removes cells, short description
+    multiplet:          {decision: D-018, issue: "03 §3.2 candidate multiplets", remove: true,
+                         description: "candidate multiplet: positive for two unrelated lineages"}
+    multiplet_cluster:  {decision: D-018, issue: "03 §3.2 candidate multiplets", remove: false,
+                         description: "in a clearly heterotypic cluster (rule: multiplet_cluster below); flag only"}
+    rbc:                {decision: D-019, issue: I-003, remove: true, description: "RBC (lineage RBC: Erythroid label)"}
+    platelet:           {decision: D-019, issue: I-005, remove: true,
+                         description: "platelet (lineage platelet: Megakaryocytes/platelets label)"}
+    platelet_monocyte:  {decision: D-020, issue: I-005, remove: false,
+                         description: "monocyte with high platelet RNA (platelet-monocyte complex)"}
+    low_quality_low:    {decision: D-021, issue: "03 §3.1", remove: false,
+                         description: "nUMI or nGenes > 4 MADs below the sample x Immune_All_High median"}
+    low_quality_high:   {decision: D-021, issue: "03 §3.1", remove: false,
+                         description: "nUMI or nGenes > 4 MADs above the sample x Immune_All_High median"}
+    malat1_high:        {decision: D-024, issue: I-007, remove: false,
+                         description: "MALAT1 fraction > 4 MADs above the sample x Immune_All_Low median"}
+    malat1_low:         {decision: D-024, issue: I-007, remove: false,
+                         description: "MALAT1 fraction > 4 MADs below the sample x Immune_All_Low median"}
+    sex_discordant:     {decision: D-026, issue: I-011, remove: false,
+                         description: "sex markers against the sample's sex call: >= 3 chrY UMI in a female sample or >= 3 XIST UMI in a male sample"}
+  # D-018 heterotypic clusters (flag only), on the 03 unintegrated clustering of all cells (candidate multiplets
+  # included, so their share per cluster can be measured)
+  multiplet_cluster:
+    clustering: leiden_unint_r2.0
+    min_frac_multiplets: 0.40        # of the cluster's cells
+    min_numi_ratio: 1.5              # cluster median nUMI / median nUMI of all cells
+  remove_lineages: {rbc: RBC, platelet: platelet}   # flag name -> lineage (config lineage_of_celltype)
+  platelet_monocyte_lineage: monocyte
+  # D-024 MALAT1 flags: per sample x Immune_All_Low cell type; groups smaller than 03 qc.mad_min_cells not flagged
+  malat1_group: celltype_low
+  # D-026 sex-discordant cells (all cells, all samples): UMIs summed over the 01 chrY genes (config sex.y_genes present
+  # in the data), or XIST; 3 UMI separates male-like cells from the 1-UMI background of female samples (D-026)
+  sex_discordant_min_umi: 3
+  # D-022 genes not to be interpreted outside their own cell types (ambient-prone); flagged in var by 05_build_objects
+  ambient_genes: [HBB, HBA1, HBA2, LYZ, S100A8, S100A9]
+  # 06_embedding (D-044): final HVGs,
+  # PCA, kNN, UMAP, Leiden on clean_vN (level 1, all cells). Written to a separate file next to clean_vN
+  # (clean_vN stays frozen); md5 in MANIFEST.tsv. Input of 06 L0d / L1c (Milo).
+  embedding:
+    file: clean_v{v}_embedding_v{e}.h5ad   # in processed_dir; {v} = object_version, {e} = version below
+    version: 3                             # embedding version; a change of any value below = new version (v1: all clean_v2 cells, 2026-12-01; v2: D-046 cells left out; v3: + low_quality_low, D-047)
+    hvg_exclude_sets: null                 # null = hvg_exclude_default (common.yaml); else a list of set names
+    n_hvg: 2000                            # §4.3.4 start (scan 2,000-4,000 not run)
+    scale_clip: 10                         # z-scale + clip (§4.3.2 default); null = no scaling (sensitivity arm)
+    n_pcs_compute: 50                      # PCs computed (elbow / variance table)
+    n_pcs: 21                              # PCs stored for Harmony/kNN/Milo (as 03 and the paper, D-013)
+    n_neighbors: 15                        # kNN for UMAP and Leiden (§4.3.4 start); Milo builds its own graph (L1c)
+    integration: harmony                   # Harmony on sample_id (adds X_pca_harmony; 03 evidence, D-044)
+    resolutions: [0.2, 0.5, 1.0]           # Leiden (§4.3.4 scan 0.1-2.0 not run here) OPEN
+    # flags kept in the embedding whose share per Leiden cluster is reported (cluster_flags_r<res>.tsv and figure),
+    # to decide on a second version without them (excluded flags: common.yaml exclude_cell_flags)
+    inspect_flags: [qc_flag_malat1_high, qc_flag_platelet_monocyte]   # low_quality_low now excluded (D-047)
+    # combinations reported as an extra column: cells carrying all flags of the combination
+    inspect_flag_combinations: []          # v2: [[qc_flag_low_quality_low, qc_flag_malat1_high]]; empty since D-047
+    x_check_cells: 2000                    # cells for which X[:, hvg] recomputed from counts is compared with X
+  # 04_decontx_check: checks that do not use the 03 lineage markers (proposed 2026-11-17; held-out = not in
+  # lineage_markers). Held-out source genes: specific to the source cells of ambient RNA; scored in cells of other
+  # lineages (lineages in `exclude_own` are the source cells and not scored). Preservation: own-lineage markers and
+  # genes expressed in every cell type, which DecontX should leave largely unchanged.
+  decontx_check:
+    held_out:
+      RBC: {genes: [ALAS2, HBD, HBM, SLC4A1, CA1], exclude_own: [RBC]}
+      monocyte: {genes: [FCN1, VCAN, CST3], exclude_own: [monocyte, DC, macrophage]}
+    own_markers:   # own lineage -> genes
+      T: [CD3D, CD3E]
+      NK: [NKG7, GNLY]
+      B: [CD79A, CD79B, MS4A1]
+      monocyte: [CD14, LYZ, S100A8, S100A9]
+    housekeeping: [ACTB, B2M]

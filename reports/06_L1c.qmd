@@ -1,0 +1,220 @@
+---
+title: "06 L1c — neighbourhood differential abundance (Milo)"
+subtitle: "GSE285888 baseline PBMC scRNA-seq: one contrast per render (environment variable CONTRAST; default the first of `contrasts_run`)."
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    embed-resources: true
+    code-fold: true
+    include-in-header:
+      text: |
+        <style>
+        .tabcap { display: block; margin-top: 2.5rem; margin-bottom: 0.4rem; }
+        .cell-output-display table { margin-bottom: 2rem; }
+        </style>
+jupyter: scpbmc
+execute:
+  echo: false
+  warning: false
+---
+
+```{python}
+import json
+import os
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import Markdown, display
+
+from nsclc_pbmc import report as rp
+from nsclc_pbmc.utils import load_config
+
+cfg = load_config()
+b = cfg["biology06"]
+mc = b["milo"]
+contrast = os.environ.get("CONTRAST", b["contrasts_run"][0])   # set by Snakemake (rule report_06_L1c)
+CTR = b["contrasts"][contrast]
+num, den, alpha = CTR["num"], CTR["den"], mc["alpha"]
+GROUPS = {g: "+".join(rs) for g, rs in CTR["groups"].items()}   # e.g. resp -> CR+AR
+D = f"../{b['results_dir']}/{contrast}/L1c_milo"
+S = "analysis/06_biology/L1c_milo/"
+BY1, BY2, BY3 = S + "01_nhoods.py", S + "02_edger.R", S + "03_results.py"
+MODEL = "primary"
+pd.set_option("display.max_colwidth", 120)
+_n = {"fig": 0, "tab": 0}
+SUMMARY = []
+
+
+def tsv(p, **kw):
+    """Read a TSV if it exists, else None."""
+    return pd.read_csv(p, sep="\t", **kw) if Path(p).exists() else None
+
+
+def fig(p, caption, by):
+    _n["fig"] += 1
+    rp.figure(p, f"Figure {_n['fig']}. {caption}", by=by)
+
+
+def show(d, caption, digits=3):
+    _n["tab"] += 1
+    display(Markdown(f"[**Table {_n['tab']}.** {caption}]{{.tabcap}}\n\n"
+                     + rp.collapse_md(d.round(digits).fillna("").to_markdown(index=False), len(d))))
+
+
+st = json.loads(Path(f"{D}/milo_settings.json").read_text()) if Path(f"{D}/milo_settings.json").exists() else None
+da = tsv(f"{D}/milo_da_edger_{MODEL}.tsv")
+hits = tsv(f"{D}/milo_hits_summary.tsv")
+lab = tsv(f"{D}/milo_summary_by_label.tsv")
+_np = (f"{st['n_patients_by_group'].get(num, '?')} {num} ({GROUPS[num]}) vs {st['n_patients_by_group'].get(den, '?')} "
+       f"{den} ({GROUPS[den]}) patients" if st else "patients: not produced yet")
+display(Markdown(
+    f"**Question.** Are there regions of the cell embedding (neighbourhoods of similar cells) whose share of a "
+    f"patient's cells differs between {num} ({GROUPS[num]}) and {den} ({GROUPS[den]}), including shifts within a "
+    f"cell type that a per-cell-type test (L1b propeller, [L1 report](06_L1_{contrast}.html)) would average out?\n\n"
+    f"**Data.** The 04 embedding (`{mc['embedding']}`, `{mc['use_rep']}`: Harmony on `sample_id`, all 33 patients; "
+    "D-044, D-047) and the frozen `clean_v2.h5ad` (md5 of both checked against `data/processed/MANIFEST.tsv`); "
+    f"only the cells of the contrast's patients (D-045): {_np}.\n\n"
+    "**Method.** Milo (Dann *et al.*, Nat Biotechnol 2022): kNN graph on the embedding; neighbourhoods = the graph "
+    "neighbours of index cells chosen by refined sampling; cells counted per patient and neighbourhood; edgeR "
+    "quasi-likelihood test of the contrast group (patient = replicate); spatial FDR (Benjamini-Hochberg weighted by "
+    "neighbourhood density). Settings and choices: D-048 (`docs/methods.md`).\n\n"
+    "**Caveats.** Few patients and few cells per patient in each neighbourhood: low power for modest shifts "
+    "(synthetic control, section 3). Baseline differences describe a state associated with the later outcome, not "
+    "a treatment effect. Neighbourhood labels are the majority CellTypist label (per-cell predictions)."))
+```
+
+## Summary
+
+::: {.callout-tip title="Conclusion"}
+No neighbourhood differs in abundance between responders and priR (0 of 7,436 at spatial FDR < 0.1), also at larger neighbourhood sizes and with irAE or ex vivo covariates (section 2a). Power is limited (section 3), so modest shifts are not excluded.
+:::
+
+## 1. Neighbourhoods
+
+```{python}
+if st is None:
+    rp.placeholder("Neighbourhoods (milo_settings.json)", BY1)
+else:
+    # size factor and prop from the run's own settings, not the config (a side run may use other values)
+    display(Markdown(
+        f"**k = {st['k']}** nearest neighbours: the smallest value of {st['k_grid'][0]}, "
+        f"{st['k_grid'][1]}, …, {st['k_grid'][-1]} whose median neighbourhood size is at least "
+        f"{st['size_target'] / st['n_patients']:.3g} × {st['n_patients']} patients = {st['size_target']} cells "
+        f"(miloR vignette rule; "
+        f"rule met: {'yes' if st['size_rule_met'] else 'NO, k = maximum'}). {st['n_cells']:,} cells, "
+        f"{st['n_nhoods']:,} neighbourhoods (index cells = {st['prop']:.0%} of the cells, refined), median "
+        f"{st['median_size']:.0f} cells per neighbourhood, i.e. about {st['median_size'] / st['n_patients']:.1f} "
+        f"cells per patient. {st['n_dims']} dimensions of `{st['use_rep']}`, seed {st['seed']}."))
+    SUMMARY.append(f"k {st['k']} (size rule met: {st['size_rule_met']}); {st['n_nhoods']:,} neighbourhoods, median "
+                   f"{st['median_size']:.0f} cells (about {st['median_size'] / st['n_patients']:.1f} per patient).")
+by_k = tsv(f"{D}/nhood_size_by_k.tsv")
+if by_k is not None:
+    show(by_k.drop(columns=["seconds"]), "Neighbourhood size for each k tried (the grid stops at the first k "
+         "meeting the rule). median_cells_per_patient = median size / number of patients.", digits=1)
+fig(f"{D}/figures/nhood_size.png", "Left: cells per neighbourhood at the chosen k (red: size target; black: "
+    "median). Right: median size by k.", BY1)
+```
+
+## 2. Differential abundance
+
+```{python}
+if da is None or hits is None:
+    rp.placeholder(f"Milo test results (model {MODEL})", BY2 + " then " + BY3)
+else:
+    h = hits[hits["model"] == MODEL].iloc[0]
+    t = da[da["PValue"].notna()]
+    n = len(t)
+    p01, p05 = int((t["PValue"] < 0.01).sum()), int((t["PValue"] < 0.05).sum())
+    display(Markdown(
+        f"Model `{h['design']}` (primary). **{int(h['n_hits'])} of {n:,} neighbourhoods** at spatial FDR < "
+        f"{alpha} ({int(h[f'n_up_in_{num}'])} with more cells in {num}, {int(h[f'n_up_in_{den}'])} with more in "
+        f"{den}); lowest spatial FDR {t['SpatialFDR'].min():.3f}. Uncorrected p-values: {p01} neighbourhoods at "
+        f"p < 0.01 ({p01 / n:.1%} of the tested; {0.01 * n:.0f} expected if no neighbourhood differs) and {p05} at "
+        f"p < 0.05 ({p05 / n:.1%}; {0.05 * n:.0f} expected)."))
+    SUMMARY.append(f"{int(h['n_hits'])} of {n:,} neighbourhoods at spatial FDR < {alpha} (lowest "
+                   f"{t['SpatialFDR'].min():.3f}); p < 0.01 in {p01} ({p01 / n:.1%} of the tested; "
+                   f"{0.01 * n:.0f} expected under no difference).")
+    if "n_perm" in hits.columns and pd.notna(h.get("n_perm")):
+        display(Markdown(f"Group-label permutations: {int(h['n_perm'])}; median {h['perm_median_hits']:.0f} hits; "
+                         f"share of permutations with at least the observed number: {h['perm_share_ge_observed']:.2f}."))
+    else:
+        display(Markdown("Group-label permutations: not run."))
+fig(f"{D}/figures/pvalues_{MODEL}.png", "Uncorrected p-values of all tested neighbourhoods (edgeR QL F-test). Flat = "
+    "no signal; a peak near 0 = signal (or an anti-conservative test); a dip near 0 = a conservative test.", BY3)
+fig(f"{D}/figures/logfc_by_label_{MODEL}.png", f"Log2 fold change per neighbourhood ({num} vs {den}; > 0 = more "
+    f"cells in {num}), grouped by the neighbourhood's majority Immune_All_High label. Grey = spatial FDR >= {alpha}; "
+    f"red / blue = hits with more cells in {num} / {den}.", BY3)
+if da is not None and int(da["hit"].sum()) > 0:
+    fig(f"{D}/figures/umap_hits_{MODEL}.png", "Index cells on the 04 UMAP; hits coloured by log2 fold change.", BY3)
+if lab is not None:
+    for lev in ("Immune_All_High", "Immune_All_Low"):
+        t2 = lab[(lab["model"] == MODEL) & (lab["level"] == lev)].drop(columns=["contrast", "model", "level"])
+        if len(t2):
+            show(t2.sort_values("median_logFC"), f"Per majority {lev} label: neighbourhoods, median log2 fold "
+                 f"change ({num} vs {den}), median share of the label in its neighbourhoods, hits. Without hits, "
+                 "the medians are directions only, not findings.", digits=2)
+if da is not None:
+    top = da.nsmallest(10, "PValue")[["label_Immune_All_High", "label_Immune_All_Low", "label_frac_Immune_All_Low",
+                                      "size", "logFC", "PValue", "SpatialFDR"]].copy()
+    top["PValue"] = top["PValue"].map(lambda p: f"{p:.2g}")
+    show(top, "The 10 neighbourhoods with the lowest p-values.", digits=3)
+```
+
+## 2a. Side runs: neighbourhood size and covariates (not part of the pipeline)
+
+```{python}
+side = tsv(f"../docs/findings/06L1c_milo_side_runs_{contrast}.tsv")
+if side is None:
+    display(Markdown("No side runs recorded for this contrast."))
+else:
+    display(Markdown(
+        "Milo was refitted outside the pipeline at larger neighbourhood sizes and with the two sensitivity models that "
+        "adjust for a variable associated with the contrast (irAE, ex vivo activation score; section 4). Only this "
+        "summary was kept (findings log F-002, which also gives the commands); row a is the pipeline run of section 2. "
+        "The larger sizes match the size at which the synthetic control found a 1.6-fold shift in some planted "
+        "neighbourhoods (section 3)."))
+    cols = {"row": "row", "size_target": "size target", "k": "k", "median_nhood_size": "median size",
+            "design": "model", "n_nhoods_tested": "tested", "n_hits_sfdr_lt_0.1": "hits",
+            "min_spatial_fdr": "lowest spatial FDR", "n_p_lt_0.01": "p < 0.01", "expected_p_lt_0.01": "expected",
+            "pct_p_lt_0.05_of_tested": "p < 0.05, % of tested", "median_abs_log2fc": "median |log2 FC|"}
+    show(side[list(cols)].rename(columns=cols),
+         f"Side runs: hits at spatial FDR < {alpha} by neighbourhood size and model (expected = p < 0.01 count if no "
+         f"neighbourhood differs; 5 % expected at p < 0.05). "
+         f"Source: `docs/findings/06L1c_milo_side_runs_{contrast}.tsv`.",
+         digits=3)
+    SUMMARY.append(f"Side runs (F-002): {int(side['n_hits_sfdr_lt_0.1'].sum())} hits in {len(side)} fits "
+                   f"(median sizes {', '.join(str(v) for v in side['median_nhood_size'].unique())}; models "
+                   f"{', '.join(side['model'].unique())}); lowest spatial FDR {side['min_spatial_fdr'].min():.3f}.")
+```
+
+## 3. Power: synthetic positive control
+
+Before the real run, Milo was run on synthetic data (33 patients, 66,000 cells; ILC planted 1.6-fold higher in responders, log2 0.68): at a median of about 160 cells per neighbourhood (close to the size rule here) the planted shift was found in very few of the planted neighbourhoods (pertpy run: 3 of 573 at k 60; repo scripts: 3 hits at k 50), while its size was estimated well (median log2 fold change +0.48). Only at a median of about 290 cells per neighbourhood was it found in 57 of 530 (11 %). The pipeline keeps the size rule (D-048); the side runs of section 2a used about 290 and 310 cells per neighbourhood and also found no hit. A result without hits therefore does not exclude modest shifts of a cell population.
+
+## 4. Limits
+
+::: {.callout-warning title="What this analysis cannot show"}
+- About 5 cells per patient in a typical neighbourhood and 28 patients: modest shifts are not detectable (section 3), and no hit is not evidence of no difference.
+- Shifts of a whole cell type are better tested by propeller (L1b); Milo adds shifts confined to part of a cell type.
+- Harmony on sample (D-044) can merge patient-specific states in the embedding; neighbourhoods of a state found in one or a few patients cannot reach significance with patient as the replicate.
+- The contrast is associated with irAE and with the ex vivo activation score; the pipeline runs only the primary model. The two adjusted models were fitted as side runs (section 2a, F-002): adjusting removes part of the group contrast too, so they check hits rather than find new ones.
+- Not done (possible later): PyDESeq2 as a second test; agreement with L1b propeller.
+:::
+
+## 5. Automatic summary
+
+```{python}
+display(Markdown('::: {.callout-note title="Automatic summary (descriptive)"}\n'
+                 + "\n".join(f"- {l}" for l in (SUMMARY or ["(not produced)"])) + "\n:::"))
+```
+
+## Reproducibility
+
+```{python}
+rp.session_table(f"{D}/logs")
+for f in sorted(Path(f"{D}/logs").glob("*.session.txt")):
+    head = [l for l in f.read_text().splitlines()[:4] if l.strip()]
+    display(Markdown(f"`{f.name}`: " + "; ".join(head)))
+```

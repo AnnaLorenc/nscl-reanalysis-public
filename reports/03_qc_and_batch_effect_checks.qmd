@@ -1,0 +1,431 @@
+---
+title: "03 — QC and batch-effect checks"
+subtitle: "GSE285888 baseline PBMC scRNA-seq, 33 NSCLC patients: problems found in the data as received (nothing filtered)"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    code-fold: true
+jupyter: scpbmc
+execute:
+  echo: false
+  warning: false
+---
+
+```{python}
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import Markdown, display
+
+from nsclc_pbmc import report as rp
+from nsclc_pbmc.utils import load_config
+
+cfg = load_config()
+q, lc, ec, bc, ic = cfg["qc"], cfg["lineage"], cfg["embedding"], cfg["batch"], cfg["issues"]
+R = "../results/03_qc_batch"
+pd.set_option("display.max_colwidth", 120)
+_n = {"fig": 0, "tab": 0}
+
+
+def fig(f, caption, by, width=None):
+    """Show a figure with the next figure number; `width` (e.g. "40%") for narrow single-panel figures."""
+    _n["fig"] += 1
+    cap = f"Figure 3.{_n['fig']}. {caption}"
+    if width and Path(f"{R}/{f}").exists():
+        display(Markdown(f"![{cap}]({R}/{f}){{width={width}}}"))
+    else:
+        rp.figure(f"{R}/{f}", cap, by=by)
+
+
+def tab(df_or_file, caption, by="analysis/03_qc_batch", columns=None, head=None, digits=3):
+    """Show a table (DataFrame or TSV under results/03_qc_batch) with the next table number."""
+    if isinstance(df_or_file, str):
+        p = Path(f"{R}/{df_or_file}")
+        if not p.exists():
+            rp.placeholder(df_or_file, by)
+            return None
+        d = pd.read_csv(p, sep="\t")
+    else:
+        d = df_or_file
+    _n["tab"] += 1
+    shown = d[columns] if columns else d
+    shown = shown.head(head) if head else shown
+    display(Markdown(f"**Table 3.{_n['tab']}.** {caption}\n\n"
+                     + rp.collapse_md(shown.round(digits).fillna("").to_markdown(index=False), len(shown))))
+    return d
+```
+
+Every table and plot below is drawn from the output files of the analysis scripts (`analysis/03_qc_batch/`, rules in `workflow/rules/03_qc.smk`). Percentages always state what they are a share of.
+
+**Question.** What is wrong with the data as received, and could it change the conclusions of step 06?
+**Data.** Raw counts (`ingested.h5ad`) and the log-normalised object with CellTypist labels (`annotated.h5ad`); patient table, sex calls and links from step 01; composition outliers from step 02.
+**Method.** Flags only: **nothing is filtered or corrected in this step.** Every finding goes to an issue register (end of the report), which step 04 works through.
+**Caveats.** The GEO counts are probably the authors' post-QC matrix (CellBender, filters, DoubletFinder; 01 §1.1), so every check asks about *residual* problems. % mito is not available (MT genes removed, D-001). Cell types are CellTypist `Immune_All_High` labels (author labels unavailable, D-005). Thresholds are set in `config/03_qc.yaml`. DecontX is not run here (tested in step 04, D-025).
+
+## Summary
+
+::: {.callout-tip title="Conclusion"}
+Percentages are of all 222,144 cells unless stated otherwise.
+
+- **Cell quality (3.1):** after the authors' filters, few outlier cells remain: low nUMI or nGenes in 1,685 cells (0.76 %), high in 124 (0.06 %); flags only (D-021). MALAT1 is higher in T cells of AR and priR than of CR and NE (I-007); flagged per sample × Immune_All_Low (D-024) and a sensitivity covariate in 06.
+- **Contamination and multiplets (3.2):**
+  - Ambient RNA is raised in 9 of 33 samples: on haemoglobin and monocyte markers in 5 (I-001: PD_LJC, PD_SKC, DR_KHT, DR_YBM, DR_irAE_AIS), on one of them in 4 (I-002: PD_SSO, DR_JSM, CR_KKS, CR_YHM). Handling decided in 04.
+  - Candidate multiplets: 1,218 cells (0.55 %), in all 33 samples (median 0.47 % of a sample's cells); above 1 % in 3 samples (CR_KKS 1.2 %, PD_KMS 1.1 %, DR_KHT 1.1 %).
+  - RBCs: 1,420 cells (0.64 %) in 28 samples (median 0.03 % of a sample's cells), mostly PD_SSO (10.9 %) and PD_LJC (8.7 %); irAE_WJT 1.0 %.
+  - Platelets: 493 cells (0.22 %) in 30 samples (median 0.09 % of a sample's cells), highest PD_SKC (1.2 %).
+  - Candidate multiplets, RBCs and platelets are removed in 04 (D-018, D-019); platelet–monocyte complexes (35 cells in 9 samples, at most 0.18 % of a sample's cells, PD_JSJ) are flagged (D-020).
+- **Embeddings and patient effects (3.3):** unintegrated, T, NK (ILC) and B cells mix well across samples (0.64–0.76 of the shuffled-label reference); monocytes less (0.39–0.46). Harmony raises all four to 0.84–0.89. Pseudobulk PCA: response explains a large share of T-cell PC1 (R² 0.46) and monocyte PC2 (R² 0.51); T-cell PC2 follows median nUMI (R² 0.51). On these results integration may be sensible; the choice is made in 04 §4.3.
+- **Ex vivo artefact signatures (3.4):** the ex vivo activation score (Marsh genes; D-040) is global (median correlation of per-sample scores between cell types 0.81) and differs by response (Kruskal–Wallis p 0.0021, BH 0.032; medians AR 0.005, CR 0.14, priR 0.30, NE 0.56) and by irAE (BH 0.032). Hypoxia (0.85 between cell types) differs by irAE (BH 0.032), by response only nominally (BH 0.18). Possibly technical; sensitivity covariates in 06 (D-027).
+- **Identity and metadata (3.5):** labels consistent in all 33 samples. PD_KMS has more chrY signal than the other female samples, which would fit male cells at about 1–2 % of its cells; its sex-discordant cells are flagged (D-026). No sample is excluded (D-023).
+:::
+
+## 3.1 Cell quality
+
+**Why.** The authors' filters (200–5,000 genes, < 20,000 UMI, < 10 % mito) were fixed and global. This section checks the quality of the cells they left, within each sample (by cell type) and between samples, with the indicators available without % mito. RNA that does not belong to the cell (haemoglobin, platelet genes, other lineages' markers) is in §3.2.
+
+### 3.1.1 Metrics
+
+Per cell, from raw counts:
+
+- **nUMI**: total UMIs of the cell; **nGenes**: genes with at least one UMI.
+- **MALAT1 fraction**: MALAT1 UMIs divided by all of the cell's UMIs. Per sample (or sample × cell type) we report the **median over its cells**. MALAT1 is a nuclear transcript: a low fraction is proposed as a sign of cells without an intact nucleus and of low quality ([Clarke & Bader, 2024 bioRxiv, not peer reviewed](https://www.biorxiv.org/content/10.1101/2024.07.14.603469.full.pdf)); a high fraction indicates loss of cytoplasmic RNA (10x Genomics support pages; page still to be linked).
+- **MAD flags**: a cell is flagged when it lies more than `{python} q["mad_n"]` scaled MADs (median absolute deviations) from the median of its sample × `Immune_All_High` group, in either direction, for log nUMI, log nGenes or MALAT1 fraction. Groups with fewer than `{python} q["mad_min_cells"]` cells are not flagged.
+
+### 3.1.2 Where on the UMAP
+
+```{python}
+fig("cell_qc/figures/umap_qc_metrics.png", "Author UMAP coloured by nUMI, nGenes (both log10) and MALAT1 fraction; own colour scale per panel (1st to 99th percentile of all cells)", "01_cell_qc.py")
+```
+
+### 3.1.3 Between samples
+
+```{python}
+fig("cell_qc/figures/per_sample_quality.png", f"Cell quality by sample: nUMI, nGenes, MALAT1 fraction (violins of the sample's cells, black tick = median) and MAD-flagged cells (% of the sample's cells flagged on any of log nUMI, log nGenes or MALAT1 fraction, i.e. more than {q['mad_n']} MADs from the median of their sample × cell type; §3.1.1). Samples ordered by response, then irAE; names coloured by response", "01_cell_qc.py")
+```
+
+### 3.1.4 Within samples, by cell type
+
+Median per sample × `Immune_All_High` label (grey = fewer than `{python} q["heatmap_min_cells"]` cells):
+
+```{python}
+fig("cell_qc/figures/heatmap_sample_x_celltype_n_umi.png", "Median nUMI per sample × Immune_All_High label", "01_cell_qc.py")
+fig("cell_qc/figures/heatmap_sample_x_celltype_n_genes.png", "Median nGenes per sample × Immune_All_High label", "01_cell_qc.py")
+fig("cell_qc/figures/heatmap_sample_x_celltype_frac_malat1.png", "Median MALAT1 fraction (of the cell's UMIs) per sample × Immune_All_High label", "01_cell_qc.py")
+fig("cell_qc/figures/lineage_violins_n_umi.png", "nUMI per cell within the major cell types, by sample", "01_cell_qc.py")
+fig("cell_qc/figures/lineage_violins_n_genes.png", "nGenes per cell within the major cell types, by sample", "01_cell_qc.py")
+```
+
+### 3.1.5 MALAT1
+
+```{python}
+fig("cell_qc/figures/hexbin_malat1.png", "MALAT1 fraction against nGenes, all cells (hexbin, log colour scale)", "01_cell_qc.py")
+```
+
+Read the two tails together with nGenes: high MALAT1 with low nGenes suggests cells that lost cytoplasmic RNA; low MALAT1 suggests cells without an intact nucleus.
+
+MALAT1 fraction differs by response most clearly in T cells (sample median over the sample's T cells; outcome tests in the sample QC summary below). To see whether this is a shift in T-cell subsets rather than a change within cells, the same median is taken within each `Immune_All_Low` T-cell subset (samples with at least `{python} q["malat1_subset_min_cells"]` cells of the subset; subsets with at least `{python} q["malat1_subset_min_samples"]` such samples). If the response difference holds within subsets, subset composition does not explain it.
+
+```{python}
+d = tab("cell_qc/malat1_t_subsets.tsv", "MALAT1 fraction within Immune_All_Low T-cell subsets by response: Kruskal-Wallis p (descriptive, uncorrected) and group medians of the per-sample medians (fraction of the cell's UMIs)", "01_cell_qc.py", digits=4)
+fig("cell_qc/figures/malat1_t_subsets_by_response.png", "Median MALAT1 fraction per sample within T-cell subsets, by response (one point = one patient)", "01_cell_qc.py")
+```
+
+::: {.callout-note title="Is MALAT1 confounded with response?"}
+- **It is associated with response at the level of individual cells.** The difference holds within the T-cell subsets (table above), so it is not a shift in subset composition: T cells of the same type carry more MALAT1 in AR and priR than in CR and NE. It is not explained by library size either (per sample in T cells, MALAT1 fraction against median nUMI: Spearman −0.27, not significant).
+- **Whether it is a confounder depends on its cause, which 03 cannot establish.** *Technical:* high MALAT1 indicates loss of cytoplasmic RNA (cell stress, handling); a technical variable would then differ between response groups, and T-cell DE by response could pick up handling rather than biology. *Biological:* the T cells of progressors differ in state; MALAT1 is then part of the signal, and adjusting for it would remove real biology.
+- **For 06 (issue register):** treat it as a possible confounder. Run T-cell DE by response with the per-sample MALAT1 fraction as a covariate as a sensitivity analysis, and check that the DE genes are not dominated by nuclear-retained transcripts. If the results hold with and without the covariate, the cause does not matter.
+:::
+
+::: {.callout-tip title="Conclusion"}
+- The authors' filters leave a clean cell population: the remaining nUMI and nGenes tails are small and similar across samples (highest low-quality share PD_PSB, 1.5 % of its cells). Flags only, no filter (D-021).
+- MALAT1 differs between T-cell subsets, so it is flagged per sample × Immune_All_Low (D-024): 4,106 cells (1.85 % of all cells).
+- The higher MALAT1 in AR and priR T cells is a possible confounder of T-cell DE; 06 checks it with and without the per-sample MALAT1 fraction as a covariate.
+:::
+
+## 3.2 Contamination and multiplets
+
+**Why.** A cell can carry RNA that is not its own: from lysed red cells or platelets, from other cells' ambient RNA, or from a second cell in the same droplet (multiplet). Each signal is read **within a sample** (in cells of its own lineage, or in other cells?) and **between samples** (does it follow how many RBCs or platelets the sample has?).
+
+### 3.2.1 Markers and method
+
+```{python}
+mk = pd.DataFrame([{"lineage": k, "marker genes": ", ".join(v)} for k, v in cfg["lineage_markers"].items()])
+d = tab(mk, "Lineage marker genes (`lineage_markers`, `config/common.yaml`)")
+```
+
+Genes shared between lineages (NKG7, MKI67, CD4, CD8A) are left out. NK cells, pDC and platelets have no markers in the table; their cells are checked only for the other lineages' markers. Platelet genes are a separate QC metric (PPBP, PF4).
+
+**Cell types.** Author cell-type labels are not available (D-005). Each cell's type is therefore the label predicted by CellTypist with the `Immune_All_High` model, already present in `annotated.h5ad` (no confidence scores). Each label is mapped to a lineage (`lineage_of_celltype`, `config/common.yaml`; table below). Labels with no mapping are scored but get no own lineage. The labels are predictions, not ground truth: a mislabelled cell carries markers of a lineage other than its label, so it adds to the off-lineage signal below.
+
+```{python}
+lm = pd.DataFrame([{"Immune_All_High label": k, "lineage": v} for k, v in cfg["lineage_of_celltype"].items()])
+d = tab(lm, "CellTypist label → lineage (labels not listed: no own lineage)")
+```
+
+**Marker score.** For each cell and each lineage: the mean log-normalised expression (log1p CP10k) of that lineage's markers.
+
+**Two levels of another lineage's markers in a cell:**
+
+- **Detected:** score > 0, i.e. at least one UMI of that lineage's markers.
+- **Positive:** score at least as high as in 90 % of the lineage's own cells (the `{python} lc["positive_quantile"]` quantile), and at least `{python} lc["min_positive"]`: a level typical of a real cell of that lineage. Lineages with fewer than `{python} lc["min_own_cells"]` own cells use `{python} lc["fallback_positive"]`.
+
+**Ambient RNA (read per sample).** For each sample and cell type: the share of cells in which another lineage's markers are *detected but not positive*. Cells positive for the other lineage are left out here, because they are candidate multiplets. A share well above the other samples' suggests ambient RNA. This can only be read per sample, not per cell: one cell with one HBB UMI could be ambient RNA, a multiplet with a small partner cell, or real low expression. What marks ambient RNA is the pattern: many cells of a sample carry low levels of the same foreign markers, more than in other samples.
+
+**Candidate multiplets (flagged per cell).** A cell *positive* for two unrelated lineages (for example T and monocyte) is a candidate heterotypic multiplet: two cells of different types in one droplet. Pairs that share markers biologically are not counted: `{python} ", ".join("–".join(p) for p in lc["related_pairs"])`. This flag uses the scores only, not the CellTypist label. In a heavily contaminated sample, ambient RNA alone can push a cell over the *positive* bar, so a high candidate-multiplet rate in a high-ambient sample may partly reflect ambient RNA. Homotypic multiplets (two cells of the same type) cannot be detected from markers.
+
+```{python}
+d = tab("lineage_markers/thresholds.tsv", f"*Positive* threshold per lineage, in marker-score units (mean log1p CP10k of the lineage's markers): the {lc['positive_quantile']} quantile of the score in the lineage's own cells (`n_own_cells`, cells whose label maps to the lineage), at least {lc['min_positive']}; `fallback` = fewer than {lc['min_own_cells']} own cells, fixed {lc['fallback_positive']}. The *detected* threshold is the same for every lineage (score > 0, i.e. any UMI of its markers) and is not shown", "02_lineage_markers.py", columns=["lineage", "n_own_cells", "source", "positive"])
+```
+
+### 3.2.2 Haemoglobin and RBCs
+
+*Within a sample.* HBB/HBA1/HBA2 belong to erythroid cells; in other cells they point to ambient haemoglobin RNA or red-cell contamination. A relation to nUMI shows whether it comes from low-quality droplets.
+
+```{python}
+fig("cell_qc/figures/umap_hb_platelet.png", "Author UMAP coloured by haemoglobin and platelet (PPBP + PF4) fraction of the cell's UMIs", "01_cell_qc.py")
+fig("cell_qc/figures/hexbin_haemoglobin.png", "Haemoglobin fraction (of the cell's UMIs) against nUMI: erythroid cells (own lineage) and non-RBC cells", "01_cell_qc.py")
+fig("cell_qc/figures/per_sample_hb_platelet_high.png", f"Haemoglobin-high (> {q['hb_high_frac']} of the cell's UMIs) cells as % of all the sample's cells and of its non-RBC cells; platelet-high (> {q['platelet_high_frac']}) cells as % of all the sample's cells", "01_cell_qc.py")
+fig("lineage_markers/figures/ambient_RBC_markers_detected.png", "Haemoglobin genes detected but not positive in T, NK, B and monocyte cells: % of the sample's cells of each lineage", "02_lineage_markers.py")
+```
+
+*Between samples.* Ambient RNA from the sample's own lysed RBCs should rise with its RBC content. A sample far above that trend has a sample-level problem instead (left panel):
+
+```{python}
+fig("lineage_markers/figures/ambient_vs_source.png", "Off-lineage signal against the sample's own RBC / platelet share, one point = one sample. Left: non-RBC cells with haemoglobin detected but not positive (% of the sample's non-RBC cells) against erythroid cells (% of the sample's cells). Right: non-platelet cells above the platelet cut-off (% of the sample's non-platelet cells) against platelet cells (% of the sample's cells)", "02_lineage_markers.py")
+```
+
+### 3.2.3 Platelets
+
+Platelets are anucleate fragments that carry mRNA, mostly PPBP and PF4; ITGA2B (CD41) is more platelet-specific. Three situations give PPBP/PF4 counts in a cell, and the columns of the next figure separate them:
+
+- **Platelet droplets** (label *Megakaryocytes/platelets*; left column): high PPBP *and* PF4 together, usually with ITGA2B.
+- **Platelet–monocyte aggregates** (monocyte label; middle column): a monocyte carrying platelets looks like a monocyte with high, correlated PPBP and PF4 on top of its own profile; ITGA2B less consistently. Reported as a monocyte subset in a large CITE-seq/scRNA-seq study (reference still to be located and verified).
+- **Ambient platelet RNA** (all other cells; right column): a faint PPBP or PF4 signal (one or few UMIs) in cells of every type, not correlated between the two genes.
+
+```{python}
+fig("cell_qc/figures/hexbin_platelet.png", "PPBP against PF4 (top) and against ITGA2B (bottom), log1p CP10k: platelet droplets, monocytes and all other cells (hexbin, log colour scale)", "01_cell_qc.py")
+d = tab("cell_qc/platelet_signal_by_celltype.tsv", f"Platelet signal by Immune_All_High label: share of the label's cells with any PPBP, any PF4, and above the platelet cut-off (> {q['platelet_high_frac']} of the cell's UMIs, `frac_both_pos`)", "01_cell_qc.py", head=12)
+```
+
+*Between samples:* right panel of the previous figure (ambient against source).
+
+### 3.2.4 Other lineages' markers (ambient RNA)
+
+```{python}
+for lin in ["monocyte", "T", "B"]:
+    fig(f"lineage_markers/figures/ambient_{lin}_markers_detected.png",
+        f"{lin} markers detected but not positive in T, NK, B and monocyte cells: % of the sample's cells of each lineage",
+        "02_lineage_markers.py")
+```
+
+### 3.2.5 Candidate multiplets
+
+```{python}
+fig("lineage_markers/figures/marker_conflict_by_sample.png", "Candidate multiplets (positive for two unrelated lineages), % of the sample's cells", "02_lineage_markers.py", width="40%")
+fig("lineage_markers/figures/umap_marker_conflict.png", "Candidate multiplets on the author UMAP. Left: nUMI. Right: the other lineage they are positive for (other than the lineage of their own label)", "02_lineage_markers.py")
+d = tab("lineage_markers/flagged_vs_other_library_size.tsv", "Candidate multiplets against other cells: median nUMI and nGenes per Immune_All_High label (multiplets tend to have more UMIs)", "02_lineage_markers.py", head=10)
+d = tab("lineage_markers/inspect_labels.tsv", "Populations to inspect ('Macrophages', proliferating cells, small populations): share flagged and mean lineage scores", "02_lineage_markers.py")
+```
+
+Per sample × cell type × pair (pipeline output: `results/03_qc_batch/lineage_markers/marker_conflict_summary.tsv`). Rates in the high-ambient samples (issue register) are read with caution, see §3.2.1.
+
+### 3.2.6 Conclusion
+
+- **Cells of the RBC and platelet lineages** (labels *Erythroid*, *Megakaryocytes/platelets*) can be removed in 04 as cell types. This is a filtering decision, not a contamination problem.
+- **Haemoglobin, platelet or other lineages' RNA in other cells** is ambient RNA. It is handled per sample (flag, sensitivity analysis or correction), by this rule: no action if low and similar across outcome groups; flag if present but not associated with outcome; correct (DecontX layer, as a sensitivity analysis) if it differs by outcome or affects key genes.
+- **Candidate multiplets** are flagged per cell; whether to remove them is decided in 04.
+
+::: {.callout-tip title="Conclusion"}
+- **Ambient RNA:** raised in 9 of 33 samples (I-001, I-002), affecting haemoglobin and key monocyte genes (LYZ, S100A8, S100A9). It does not follow the number of RBCs (some samples have many RBCs but little ambient RNA). Handling decided in 04 (flagged genes, `hemoglobin` HVG exclusion set; D-022).
+- **Candidate multiplets:** removed (D-018); the two clearly heterotypic clusters are flagged only.
+- **RBCs and platelets:** dropped from `clean_vN` (D-019). **Platelet–monocyte complexes:** flagged (D-020).
+- **Limitation:** homotypic doublets (two cells of the same type) cannot be detected from expression.
+:::
+
+## 3.3 De novo embeddings, clustering and patient effects (diagnostics only)
+
+**Default arm, unintegrated:** `{python} ec["n_hvg"]` HVGs (`seurat_v3` on counts, `batch_key="sample_id"`) after removing the default gene exclusion sets (`{python} cfg["hvg_exclude_default"]`, keep list for MAIT/iNKT chains; genes in `embedding/hvg_excluded_genes.tsv`); each HVG z-scaled across all cells and clipped at `{python} ec["scale_clip"]`; PCA, **`{python} ec["n_pcs"]` PCs** (D-013, same as the paper); kNN `{python} ec["n_neighbors"]`, UMAP, Leiden. The unscaled comparison is done in 04 §4.3.
+**Paper-like arm:** `{python} ec["paper"]["n_hvg"]` HVGs (`flavor="seurat"`), nUMI and nGenes regressed out, z-scaled, `{python} ec["paper"]["n_pcs"]` PCs, Harmony on sample (harmonypy defaults), kNN, UMAP; Leiden (no Louvain package) at the resolution closest to the paper's `{python} ec["paper"]["target_n_clusters"]` major types.
+kNN uses pynndescent through a small wrapper (`src/nsclc_pbmc/embedding.py`) because scanpy 1.11.5 fails with scipy 1.17 sparse arrays.
+
+```{python}
+fig("embedding/figures/elbow_unintegrated.png", "Elbow plot, unintegrated PCA: share of variance per PC, linear and log axis (dashed: PCs used)", "04_embedding.py")
+fig("embedding/figures/pcs_scan.png", f"Cluster agreement across the number of PCs: ARI of Leiden clusters (resolution {ec['pcs_scan_resolution']}) against {ec['n_pcs']} PCs", "04_embedding.py")
+```
+
+Resolution scan, subsample stability and ARI of each arm against CellTypist: `embedding/resolution_scan.tsv`, `subsample_stability.tsv`, `arm_comparison.tsv` (used for the clustering settings in 04, not shown here).
+
+```{python}
+fig("embedding/figures/umap_grid_unintegrated.png", f"Our UMAP, unintegrated arm: sample, response, irAE, sex, CellTypist High and Low, Leiden (resolution {ec['low_resolution']}), nUMI", "04_embedding.py")
+fig("embedding/figures/umap_grid_paper.png", "Our UMAP, paper-like arm (Harmony on sample), same panels", "04_embedding.py")
+```
+
+### 3.3.4 Patient effects: rationale for integration
+
+No batch variable exists, so "batch" = sample. **Interpretation limit:** outcome is constant within a patient, so separation by sample cannot be called technical or biological from these data alone; it is reported as a patient effect. The question here is whether samples mix within cell types without integration, and what Harmony changes.
+
+**LISI** (local inverse Simpson index; scib-metrics): for each cell, the effective number of samples among its neighbours; median over cells. Computed within each major cell type (up to `{python} f"{bc['metric_max_cells_per_type']:,}"` cells), at two neighbourhood sizes (perplexity `{python} bc["lisi_perplexities"]`; about 3 × perplexity neighbours). With 33 samples of unequal size, perfect mixing does not give 33, so each value is shown against a **reference**: the same metric with sample labels shuffled within the cell type (perfect mixing for these sample sizes). **Batch silhouette**: 1 = samples fully mixed; with the same reference.
+
+```{python}
+fig("embedding/figures/sample_mixing.png", "Sample mixing within major cell types, unintegrated and Harmony (paper-like) arms; dashed = shuffled-label reference", "05_batch_effects.py")
+p = Path(f"{R}/embedding/batch_metrics.tsv")
+if p.exists():
+    bm = pd.read_csv(p, sep="\t")
+    w = bm[bm["metric"].str.startswith("mixing_vs_reference")].pivot_table(
+        index="celltype", columns=["metric", "embedding"], values="value")
+    w.columns = [f"{m.replace('mixing_vs_reference_', '')} {e.replace('X_pca_', '')}" for m, e in w.columns]
+    d = tab(w.reset_index(), "Mixing relative to the shuffled reference, (LISI − 1) / (reference − 1): 0 = no mixing, 1 = as mixed as random labels")
+else:
+    rp.placeholder("batch_metrics.tsv", "05_batch_effects.py")
+```
+
+**Pseudobulk PCA.** One PCA **per major cell type**, with patients as observations: counts summed per patient × cell type (pseudobulks from fewer than `{python} bc["pseudobulk_min_cells"]` cells left out), log CPM of the 2,000 most variable genes. The table gives, for PC1–3, the share of the PC's variance explained (R²) by response, irAE, sex, the number of cells and median nUMI. A PC driven by cells or nUMI points to a technical patient effect; one driven by an outcome is what 06 tests.
+
+```{python}
+fig("embedding/figures/pseudobulk_pca.png", "Pseudobulk PCA (PC1 vs PC2) per major cell type, one point = one patient, coloured by response, irAE and sex", "05_batch_effects.py")
+p = Path(f"{R}/embedding/pseudobulk_pca_variance.tsv")
+if p.exists():
+    d = pd.read_csv(p, sep="\t")
+    d = tab(d[d["PC"] <= 3], "Pseudobulk PCA per major cell type: variance share of PC1–3 and R² with outcome, sex, cell number and median nUMI (one observation = one patient)", digits=2)
+else:
+    rp.placeholder("Pseudobulk PCA", "05_batch_effects.py")
+```
+
+::: {.callout-tip title="Conclusion"}
+- 21 PCs, for the 03 diagnostics only (D-013).
+- Patients separate mostly within monocytes, and Harmony removes that separation.
+- Response is constant within a patient, so the data cannot show whether this separation is technical or biological; integrating on sample could remove real response-related monocyte differences.
+- Pseudobulk PCs that follow cell number or median nUMI point to technical patient effects; `n_cells` is a covariate in the 06 pseudobulk analyses.
+- On these results integration may be sensible; the choice is made in 04 §4.3, with clusterings with and without integration compared.
+:::
+
+## 3.4 Sample-handling / ex vivo artefact signatures
+
+**Why.** Blood that waits before processing, is kept at the wrong temperature, or is stressed during isolation and freezing develops transcriptional signatures that can mimic biology. If a signature is strong in one outcome group **and** in all cell types, it is treated as possibly technical. No collection date or batch variable exists (01 §1.2), so timing cannot be tested.
+
+**Gene sets** (scanpy `score_genes` per cell on log-normalised X: mean expression of the set minus that of random control genes of similar expression; values are relative, not absolute):
+
+- **Storage at room temperature** (`storage_score` = up minus down genes): PBMC signature of Massoni-Badosa *et al.*, *Genome Biol* 2020;21:112 (doi:10.1186/s13059-020-02032-0; Additional file 4, sheet PBMC: 67 up, 181 down), derived from PBMCs and CLL cells left at room temperature before processing. The only set here derived for exactly this artefact in PBMCs.
+- **MSigDB Hallmark hypoxia** and **TNFA_SIGNALING_VIA_NFKB** (200 genes each; downloaded 2026-11-13, release not stated in the files): general pathway sets, not derived from sample handling. They measure the pathway, whatever its cause (blood held before Ficoll, or biology).
+- **Ex vivo activation genes** (`{python} ", ".join(cfg["artefact"]["gene_sets"]["ex_vivo_activation_marsh"])`): the "activation signature genes" of Marsh *et al.*, *Nat Neurosci* 2022;25:306–316 (doi:10.1038/s41593-022-01022-8), found in brain and blood immune cells after enzymatic dissociation; the same nine genes were used for PBMC by Andriamboavonjy *et al.*, *Sci Rep* 2023;13:23086 (doi:10.1038/s41598-023-49611-2), where cold isolation or transcription/translation inhibitors lowered them. They are also induced by cell activation in vivo. This set replaces an earlier immediate-early list that had no source (D-040; per-patient Spearman 0.965 between the two scores).
+- **Heat-shock genes** (`{python} ", ".join(cfg["artefact"]["gene_sets"]["heat_shock"])`): induced by temperature and other stress.
+
+The description of the heat-shock set is general knowledge, not from a specific source. Sources and md5 of the downloaded sets: `data/external/MANIFEST.tsv`. Every gene of every set, and whether it is in the data (pipeline output: `results/03_qc_batch/artefact/gene_set_genes.tsv`).
+
+```{python}
+d = tab("artefact/gene_sets_used.tsv", "Genes of each set present in the data", "06_artefact_scores.py")
+```
+
+```{python}
+fig("artefact/figures/heatmap_storage_score.png", "Storage score (Massoni-Badosa): per-sample mean, z-scored within each Immune_All_High label across samples", "06_artefact_scores.py")
+fig("artefact/figures/heatmap_ex_vivo_activation_marsh.png", "Ex vivo activation score (Marsh): per-sample mean, z-scored within each Immune_All_High label across samples", "06_artefact_scores.py")
+fig("artefact/figures/strips_by_response.png", "Artefact scores per sample (mean over all cells) by response; one point = one patient", "06_artefact_scores.py")
+fig("artefact/figures/strips_by_irae_cat.png", "Artefact scores per sample (mean over all cells) by irAE; one point = one patient", "06_artefact_scores.py")
+```
+
+Global or cell-type specific? Median Spearman correlation of the per-sample means between T, NK (ILC), B and monocytes (high = a sample scoring high does so in all cell types):
+
+```{python}
+d = tab("artefact/artefact_global_vs_celltype.tsv", "Agreement of per-sample scores between the major cell types", "06_artefact_scores.py")
+```
+
+The heatmaps of the other scores are saved (pipeline output: `results/03_qc_batch/artefact/figures/`). Outcome tests: sample QC summary below.
+
+::: {.callout-tip title="Conclusion"}
+- Ex vivo activation (Marsh), hypoxia, storage and TNF/NF-κB scores are largely global (median correlation between cell types 0.73–0.85).
+- Ex vivo activation differs by response and irAE, hypoxia by irAE. Without processing dates or a batch variable, a technical cause cannot be told from a biological one.
+- For 06: these scores are sensitivity covariates (D-027). The paper's hypoxia finding for priR needs this check before it is interpreted.
+- irAE_JMJ is a storage-score outlier (I-006); kept, with its sample QC after cleaning (D-023).
+:::
+
+## 3.5 Identity and metadata integrity
+
+**Reminder from 01 (D-007).** The data's own labels were consistent, but the paper disagreed with itself for P17/P18 (Fig. 1B against the Suppl. Fig. 1A bars). We resolved it by sex: the female sample PD_KMS → P17. PD_KMS is also the sample flagged below as a possible mixture.
+
+**Mixture flag.** In each sample's non-myeloid cells (myeloid cells pick up more ambient RNA), we count cells whose sex markers disagree with the sample's sex call: XIST+ cells in a male sample, or chrY+ cells in a female one (at least `{python} cfg["identity"]["xist_detect_counts"]` UMI). A sample is flagged when such cells are more than `{python} f"{cfg['identity']['mixture_frac']:.0%}"` of its non-myeloid cells. A low level is expected from ambient RNA and doublets.
+
+```{python}
+fig("identity/figures/sex_mixture.png", "XIST+ against chrY+ cells per sample (% of the sample's non-myeloid cells)", "07_identity_checks.py")
+d = tab("identity/sex_mixture.tsv", "Sex-discordant cells per sample (fraction of the sample's non-myeloid cells), top 8", "07_identity_checks.py", head=8, digits=4)
+```
+
+Patient-level labels (number of distinct values per sample; all should be 1):
+
+```{python}
+p = Path(f"{R}/identity/label_consistency.tsv")
+if p.exists():
+    d = pd.read_csv(p, sep="\t")
+    display(Markdown(f"{int(d['consistent'].sum())} of {len(d)} samples have one value per column "
+                     f"({', '.join(c for c in d.columns if c not in ('sample_id', 'consistent'))})."))
+else:
+    rp.placeholder("Label consistency", "07_identity_checks.py")
+```
+
+::: {.callout-tip title="Conclusion"}
+- Labels are consistent in all 33 samples.
+- PD_KMS (female) has 5.4 % chrY+ non-myeloid cells, against 2.2–2.6 % in the other female samples; most carry a single chrY UMI (background). At ≥ 3 UMI: PD_KMS 0.61 %, other females 0.04–0.15 %, male samples 37 % (% of each sample's non-myeloid cells). This fits male cells at about 1–2 % of its cells, or male-derived RNA; genotypes would be needed to tell them apart.
+- The same sample needed the P17/P18 sex resolution (D-007) and is a B-cell composition outlier (9.9 % of its cells, I-015).
+- Its sex-discordant cells are flagged (45 cells, D-026); the sample is kept (D-023), and 06 repeats key results without the flagged cells.
+:::
+
+## Sample QC summary and issue register
+
+One row per sample (pipeline output: `results/03_qc_batch/sample_qc_summary.tsv`), the input for the sample-exclusion criteria of 04.
+
+```{python}
+fig("figures/summary_heatmap.png", "Per-sample QC metrics (quality, contamination, artefact scores), z-scored by column, rows clustered; sample names coloured by response", "08_sample_qc_summary.py")
+fig("figures/strips_by_response.png", "Per-sample QC metrics by response (one point = one patient; descriptive)", "08_sample_qc_summary.py")
+fig("figures/strips_by_irae_cat.png", "Per-sample QC metrics by irAE (one point = one patient; descriptive)", "08_sample_qc_summary.py")
+```
+
+**Outcome association.** Each per-sample metric is compared across response groups, irAE groups, and irAE groups within evaluable patients only (NE excluded, because all 5 NE patients have severe irAE): Kruskal–Wallis, descriptive. A metric goes into the register when **p < `{python} ic["outcome_p"]` (uncorrected)**; the Benjamini–Hochberg (BH) adjusted p over all tests is shown next to it. With about 20 metrics × 3 tests, a few hits at p < 0.05 are expected by chance.
+
+```{python}
+p = Path(f"{R}/sample_metric_vs_outcome.tsv")
+if p.exists():
+    d = pd.read_csv(p, sep="\t")
+    d = tab(d[d["kruskal_p"] < ic["outcome_p"]].sort_values("kruskal_p"), f"Metrics with Kruskal-Wallis p < {ic['outcome_p']} (all tests: `sample_metric_vs_outcome.tsv`)", digits=4)
+else:
+    rp.placeholder("sample_metric_vs_outcome.tsv", "08_sample_qc_summary.py")
+```
+
+**Issue register** (pipeline output: `results/03_qc_batch/issue_register.tsv`, with the evidence for each entry). Rules: ambient RNA is read by marker lineage (haemoglobin in non-RBC cells; monocyte markers in lymphoid cells), and a sample is raised on a lineage when one of its metrics has |robust z| > `{python} ic["sample_z"]`; samples raised on both form the "high ambient RNA" entry, samples raised on one form a separate entry. Samples with an unusually high erythroid share (02 composition outliers) form the "many RBCs" entry; haemoglobin-high outliers not covered by these entries get their own. Other metrics with |robust z| > `{python} ic["sample_z"]` get one entry each; then metrics associated with outcome (above), sex mixture, inconsistent labels and the other composition outliers from 02. Severity and action are "to assess" until discussed.
+
+```{python}
+d = tab("issue_register.tsv", "Issue register (short form; evidence in the TSV)", "08_sample_qc_summary.py", columns=["id", "description", "affected", "severity", "proposed_action"])
+fig("figures/sample_issue_matrix.png", "Samples × sample-level register entries (red = sample affected; table: `sample_issue_matrix.tsv`)", "08_sample_qc_summary.py")
+```
+
+::: {.callout-note title="Resolution"}
+| Issue | Resolution | Record |
+|---|---|---|
+| I-001, I-002 ambient RNA | decided in 04 | D-022 |
+| I-003 many RBCs | RBCs dropped from `clean_vN` | D-019 |
+| I-004 PD_LJC high nUMI | no action; sample QC kept after cleaning | D-023 |
+| I-005 platelets | platelets dropped, platelet–monocyte complexes flagged | D-019, D-020 |
+| I-006 irAE_JMJ storage score | no action; sensitivity analysis in 06 | D-023 |
+| I-007 MALAT1 | flag; covariate in 06 | D-024 |
+| I-008–I-010 artefact scores vs outcome | sensitivity covariates in 06 | D-027 |
+| I-011 PD_KMS possible mixture | sex-discordant cells flagged; 06 sensitivity without them | D-026 |
+| I-012–I-015 composition outliers | no action | D-023 |
+
+Severity is not assigned here. Integration: decided in 04 §4.3.
+:::
+
+## Additional: paper findings
+
+Not part of the QC assessment; kept for reference. The paper's severe-irAE finding is monocyte activation (IL1B, CXCL8, CXCL2, CCL3, EREG, TNF).
+
+```{python}
+fig("artefact/figures/strips_monocytes_by_irae_cat.png", "Artefact scores in monocytes (mean per sample) by irAE, incl. the paper's monocyte inflammatory genes; one point = one patient", "06_artefact_scores.py")
+fig("artefact/figures/monocyte_inflammatory_vs_ex_vivo_activation_marsh.png", "Monocytes: the paper's inflammatory score against the ex vivo activation score (Marsh), one point = one patient; diamonds = response NE (all severe irAE)", "06_artefact_scores.py")
+```
+
+## Reproducibility
+
+```{python}
+rp.session_table(f"{R}/logs")
+```

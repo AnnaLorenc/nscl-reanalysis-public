@@ -1,0 +1,292 @@
+---
+title: "06 L2 — interpretation of the L1 results"
+subtitle: "GSE285888 baseline PBMC scRNA-seq: one contrast per render (environment variable CONTRAST; default the first of `contrasts_run`), L2a gene checks, L2b pathway and TF activity, L2d synthesis. DRAFT"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    code-fold: true
+    include-in-header:
+      text: |
+        <style>
+        .tabcap { display: block; margin-top: 2.5rem; margin-bottom: 0.4rem; }
+        .cell-output-display table { margin-bottom: 2rem; }
+        </style>
+jupyter: scpbmc
+execute:
+  echo: false
+  warning: false
+---
+
+```{python}
+import os
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import Markdown, display
+
+from nsclc_pbmc import report as rp
+from nsclc_pbmc.utils import load_config
+
+cfg = load_config()
+b = cfg["biology06"]
+l2 = b["l2"]
+contrast = os.environ.get("CONTRAST", b["contrasts_run"][0])
+# L2_ROOT: root of the L2 outputs (<root>/<contrast>/<level>_min<n>/L2*/); default the results folder.
+# Set to a scratch folder for the development run on the old 061 results.
+ROOT = Path(os.environ.get("L2_ROOT", "../" + b["results_dir"]))
+CDIR = ROOT / contrast
+CTR = b["contrasts"].get(contrast, {})
+num, den = CTR.get("num", "num"), CTR.get("den", "den")
+RES = Path("../results/06_biology/L0_shared/resources")
+pd.set_option("display.max_colwidth", 80)
+_n = {"fig": 0, "tab": 0}
+
+
+def tsv(p):
+    return pd.read_csv(p, sep="\t") if Path(p).exists() else None
+
+
+def fig(p, caption, by):
+    _n["fig"] += 1
+    rp.figure(os.path.relpath(Path(p).resolve(), Path.cwd()), f"Figure {_n['fig']}. {caption}", by=by)
+
+
+def show(d, caption, digits=2, hide=None):
+    """Numbered table; hide="title" puts it in a closed box the reader can open."""
+    _n["tab"] += 1
+    md = (f"[**Table {_n['tab']}.** {caption}]{{.tabcap}}\n\n" + d.round(digits).fillna("").to_markdown(index=False))
+    if hide:
+        md = f'\n::: {{.callout-note collapse="true" title="Table {_n["tab"]}: {hide} (click to open)"}}\n\n{md}\n\n:::\n'
+    else:   # long tables are collapsed below their caption
+        md = (f"[**Table {_n['tab']}.** {caption}]{{.tabcap}}\n\n"
+              + rp.collapse_md(d.round(digits).fillna("").to_markdown(index=False), len(d)))
+    display(Markdown(md))
+
+
+def note(kind, title, lines):
+    display(Markdown(f'\n::: {{.callout-{kind} title="{title}"}}\n\n' + "\n".join(f"- {l}" for l in lines) + "\n\n:::\n"))
+
+
+inputs = tsv(CDIR / "l2_inputs.tsv")
+# variants shown = `l2.report_levels` x `variants.min_cells` (Immune_All_Low min50), if their outputs exist
+VARIANTS = [f"{lv}_min{mc}" for lv in l2["report_levels"] for mc in b["variants"]["min_cells"]
+            if (CDIR / f"{lv}_min{mc}").is_dir()]
+perm_found = inputs is not None and bool(inputs.loc[inputs["kind"] == "perm_stats", "present"].any())
+models_found = sorted(inputs.loc[inputs["kind"] == "de", "model"].unique()) if inputs is not None else []
+BY_A = "analysis/06_biology/L2a_gene_checks/01_gene_checks.py"
+BY_B = "analysis/06_biology/L2b_activity/01_activity.py"
+BY_D = "analysis/06_biology/L2d_synthesis/01_synthesis.py"
+```
+
+```{python}
+#| output: asis
+if not perm_found:
+    note("warning", "DEVELOPMENT DATA: not interpretable",
+         [f"L2 outputs read from `{ROOT}`.",
+          "No permutation statistics were found: no empirical p-values or z scores; L2b falls back to the "
+          "parametric ULM p (too small for correlated gene sets) and every finding is labelled *exploratory*.",
+          f"Models found in the L1 outputs: {', '.join(models_found) or 'none'}. Check models of the synthesis "
+          f"(config `models_run` other than the primary): "
+          f"{', '.join(m for m in b['models_run'] if m != (l2['hit_models'] or b['pydeseq2']['perm_models'])[0] and m in models_found) or 'none found'}.",
+          "This render shows the layout of the report, not results."])
+```
+
+**Question.** Which biological processes and regulators lie behind the L1 differences of `{python} contrast` (> 0 = higher in `{python} num` than in `{python} den`), and which findings survive the checks?
+**Data.** L1d PyDESeq2 statistics and permutations, L1b composition, L0c resource snapshot. **Method.** Decisions D-050, D-052 (`docs/methods.md`). **Caveats** at the end.
+
+::: {.callout-important title="How to read: what a baseline difference can and cannot mean"}
+1. **It can mean** that patients who later respond had a different blood immune state before the first dose: a state that goes with the later outcome.
+2. **It is not a treatment effect:** all samples are pre-treatment.
+3. **It cannot separate predictive from prognostic:** no group was treated without immunotherapy, so a signal may mark a fitter patient or a smaller tumour rather than anything specific to immunotherapy.
+4. **Blood is not the tumour:** a PBMC state reflects the tumour only indirectly (circulating signals, trafficking cells); it does not show mechanism.
+
+Each finding of the synthesis (`synthesis.tsv`, per-cell-type report) lists its **candidate sources** a–g, each with one of four values: **ruled out** (checked, does not explain it) · **possible** (checked, could explain it) · **not checked** (we could check, have not) · **not testable** (our data cannot check it). The robust / model-dependent / exploratory label is separate and unchanged.
+
+| # | Source | How it is filled |
+|---|---|---|
+| a | Systemic inflammation from the tumour | always *not testable* (no tumour burden, CRP or LDH); the text says when the set is systemic (same direction in ≥ 3 coarse types) |
+| b | Host immune fitness / pre-existing anti-tumour immunity | always *not testable*: it is the biological reading itself, not a check |
+| c | Earlier treatment, incl. steroids | always *not testable* (no sample-to-patient key for 31 of 33 samples); the text names glucocorticoid-like activity (CollecTRI NR3C1) |
+| d | Shared with irAE (general immune reactivity) | effect kept with irAE in the model (`l2.irae_model`): ≥ 50 % and same sign → *ruled out*, else *possible* (the % is in the text); *not checked* when that model is not in the L1 outputs (not in `models_run`, D-049) |
+| e | Sample handling | artefact verdict (effect kept with the artefact score in the model; ρ with the artefact score within groups; nuisance genes): robust → *ruled out*; sensitive → *possible*; not checked → *not checked* |
+| f | Composition within a cell type | gene hits: a fine-type proportion shift (L1b) → *possible* (type named), none → *ruled out*; sets: *not checked*; composition findings: *not testable* |
+| g | One patient | gene hits: leave-one-out flag or DESeq2 Cook's outlier → *possible*, else *ruled out* (text says when Cook's was not available); sets and composition: *not checked* |
+:::
+
+## 1. Inputs
+
+```{python}
+if inputs is None:
+    rp.placeholder("L2 input table (l2_inputs.tsv)", BY_A)
+else:
+    d = inputs[inputs["kind"] == "de"].groupby(["level", "min_cells", "model"]).agg(
+        cell_types=("cell_type", "nunique")).reset_index()
+    p = inputs[inputs["kind"] == "perm_stats"].groupby(["level", "min_cells", "model"])["present"].sum().rename("with_permutations")
+    show(d.merge(p.reset_index(), how="left"), "L1d results found per variant and model: number of cell types, and of "
+         "those with saved permutation statistics.", hide="L1d inputs found")
+```
+
+## 2. L0c resource snapshot
+
+The four prior-knowledge resources scored in L2b (downloaded once, 2026-12-01, through decoupler 2.2.0 / OmniPath; references from memory ⚠, to be checked):
+
+| # | Resource | What a "set" is | What its score means |
+|---|---|---|---|
+| a | **PROGENy** (Schubert *et al.*, Nat Commun 2018 ⚠) | one of 14 signalling pathways (e.g. NFkB, JAK-STAT, TNFa, Hypoxia), with a weighted *footprint*: the genes that change when the pathway is experimentally switched on or off (not the pathway's own members) | pathway activity inferred from its downstream genes |
+| b | **CollecTRI** (Müller-Dott *et al.*, NAR 2023 ⚠) | one transcription factor (TF) with its known target genes, each signed: +1 = the TF activates it, −1 = represses it; collected from curated literature resources | TF activity inferred from its targets (not the TF's own mRNA level) |
+| c | **Hallmark** (MSigDB) | 50 broad, well-defined processes (e.g. INTERFERON_GAMMA_RESPONSE, E2F_TARGETS), unsigned | whether the set's genes as a whole are higher or lower |
+| d | **GO BP** (MSigDB copy of Gene Ontology biological process) | one GO term; thousands, highly overlapping | as Hallmark |
+
+```{python}
+rc = tsv(RES / "resource_gene_check.tsv")
+if rc is None:
+    rp.placeholder("Resource gene check", "analysis/06_biology/L0_shared/03_resources.py")
+else:
+    show(rc, "Resources and their gene symbols in the data. `pct_targets_in_data` = % of the resource's target genes "
+         "present in the data under the same symbol; `n_missing_linked_by_hgnc` = missing targets that HGNC links to a "
+         "data gene (previous symbol or alias; used for renaming in L2b if unique).")
+```
+
+## 3. L2a gene checks of the L1d hits
+
+```{python}
+#| output: asis
+for v in VARIANTS:
+    d = CDIR / v / "L2a_gene_checks"
+    display(Markdown(f"### {v}"))
+    s = tsv(d / "gene_checks_summary.tsv")
+    if s is None:
+        rp.placeholder(f"L2a summary {v}", BY_A)
+        continue
+    show(s.drop(columns=["contrast", "level", "min_cells"]),
+         f"{v}: L1d hits (genes at padj < {b['pydeseq2']['alpha']} in the primary model) per cell type, and how many of "
+         "them carry each check flag. All columns are counts of genes. `n_hits` = hits; `n_up` / `n_down` = higher / "
+         f"lower in {num}; `n_loo_flag` = leaving one patient out flips the sign or keeps < "
+         f"{l2['loo_flag']['shrink_frac']:.0%} of the log2FC; `n_nuisance` = gene in a nuisance list (ex vivo activation, "
+         "heat shock, hypoxia, TNF/NF-κB, sex, haemoglobin, platelet, ambient-prone); `n_origin_flag` = another cell type "
+         f"has ≥ {l2['origin_ratio']}× the mean CPM (possible ambient RNA or multiplets); `n_clone_based` = unnamed "
+         "clone-based lncRNA (HGNC); `n_all_models_same_sign` = same direction in every model fitted.")
+    fig(d / "figures" / "top_hits.png", f"{v}: top hits, log2FC with 95 % CI, per cell type.", BY_A)
+```
+
+## 4. L2b pathway and TF activity
+
+```{python}
+#| output: asis
+z_res = set(l2["z_rank_resources"])
+note("note", "How to read the heatmaps", [
+    "One heatmap per resource (table in section 2); columns = cell types tested in the variant; rows = sets.",
+    f"Colour = activity score of the primary model: z against the permutation null if it exists, else the ULM t "
+    f"(no null: not interpretable as significance). Red = higher activity in {num}, blue = higher in {den}. For PROGENy "
+    "and CollecTRI the signs of the weights are included, so red means more pathway / TF activity, not just higher genes.",
+    "Dot = the set is reported in that cell type (empirical BH FDR < " f"{l2['alpha']} for PROGENy and Hallmark; top "
+    f"{l2['z_top']} per direction by |z| for {', '.join(sorted(z_res))}).",
+    "Rows shown: PROGENy and Hallmark: only sets reported in at least one cell type (so fewer than all 14 PROGENy "
+    f"pathways can appear); GO BP and CollecTRI: the {l2['heatmap_top']} sets with the largest |score| in any cell type. "
+    "Each caption gives the number shown of the number scored."])
+for v in VARIANTS:
+    d = CDIR / v / "L2b_activity"
+    display(Markdown(f"### {v}"))
+    ex = tsv(d / "excluded_sets.tsv")
+    if ex is not None and len(ex):
+        display(Markdown("Not scored (nuisance sets, D-050): " + ", ".join(f"{r.resource} {r.source}" for r in ex.itertuples())))
+    tr = tsv(d / "translation.tsv")
+    if tr is not None:
+        display(Markdown(f"Genes renamed to the current HGNC symbol: {tr['data_gene'].nunique()} distinct data genes."))
+    rows = []
+    for r in l2["resources"]:
+        t = tsv(d / f"activity_{r}.tsv")
+        if t is None:
+            continue
+        g = t.groupby(["cell_type", "model"]).agg(sets_scored=("source", "size"), reported=("reported", "sum")).reset_index()
+        rows.append(g.assign(resource=r, rank_basis=t["rank_basis"].iloc[0]))
+    if not rows:
+        rp.placeholder(f"L2b activity {v}", BY_B)
+        continue
+    show(pd.concat(rows)[["resource", "cell_type", "model", "sets_scored", "reported", "rank_basis"]],
+         f"{v}: sets scored and reported per resource × cell type × model. Reported = empirical BH FDR < {l2['alpha']} "
+         f"(PROGENy, Hallmark) or the top {l2['z_top']} per direction by |z| (z-ranked: {', '.join(sorted(z_res))}; "
+         "exploratory, no p-value).", hide="sets scored and reported")
+    for r in l2["resources"]:
+        t = tsv(d / f"activity_{r}.tsv")
+        if t is None:
+            continue
+        t = t[t["model"] == (l2["hit_models"] or b["pydeseq2"]["perm_models"])[0]]
+        n_all = t["source"].nunique()
+        if r in z_res:
+            shown = f"{min(l2['heatmap_top'], n_all)} of {n_all} sets shown (largest |score|)"
+        else:
+            n_rep = t.loc[t["reported"], "source"].nunique()
+            shown = f"{n_rep or n_all} of {n_all} sets shown ({'reported in ≥ 1 cell type' if n_rep else 'none reported: all shown'})"
+        fig(CDIR / v / "L2d_synthesis" / "figures" / f"heatmap_{r}.png",
+            f"{v}, {r}: activity per cell type (primary model); dot = reported; {shown}.", BY_D)
+    cal = tsv(d / "calibration.tsv")
+    if cal is not None:
+        show(cal, f"{v}: calibration (report diagnostic, not a filter).")
+    else:
+        display(Markdown("*Calibration: not available (no permutation statistics).*"))
+```
+
+## 5. L2d synthesis
+
+Labels (D-052): *robust* = significant in the primary model, every check passed and every check model agrees; *model-dependent* = as robust but a check model differs; *exploratory* = everything else. `reason` lists what kept a finding from *robust*. A possible composition shift does not change the label; it is stated in `comment`.
+
+```{python}
+#| output: asis
+for v in VARIANTS:
+    d = CDIR / v / "L2d_synthesis"
+    display(Markdown(f"### {v}"))
+    syn = tsv(d / "synthesis.tsv")
+    if syn is None:
+        rp.placeholder(f"L2d synthesis {v}", BY_D)
+        continue
+    lc = syn.groupby(["finding", "label"]).size().unstack(fill_value=0).reset_index()
+    show(lc, f"{v}: findings per kind and label (counts).")
+    if "artefact_verdict" in syn:
+        av = syn.groupby(["finding", "artefact_verdict"]).size().unstack(fill_value=0).reset_index()
+        show(av, f"{v}: artefact robustness per kind of finding (counts; checks and verdict explained in the per-cell-type "
+             "report): ρ with the artefact score within groups, effect kept in the artefact-adjusted model, nuisance genes.")
+    rs = syn["reason"].fillna("").str.split("; ").explode()
+    show(rs[rs != ""].value_counts().rename_axis("reason").reset_index(name="findings"),
+         f"{v}: why findings are not robust (a finding can have several reasons; counts of findings).")
+    sysm = syn[syn["systemic"]]
+    if len(sysm):
+        g = sysm.groupby(["resource", "feature", "direction"]).agg(
+            k=("cell_type", "nunique"), N=("types_tested", "max"), which=("cell_type", lambda x: ", ".join(sorted(set(x)))))
+        g["k_of_N"] = g["k"].astype(int).astype(str) + " of " + g["N"].astype(int).astype(str)
+        show(g.reset_index().drop(columns=["k", "N"]).sort_values("k_of_N", ascending=False),
+             f"{v}: systemic sets, reported in the same direction in ≥ {l2['systemic_min_types']} coarse cell types "
+             f"(direction +1 = higher in {num}); k of N = reported in k of the N coarse types where the set was scored.")
+        note("warning", "Reading k of N", [
+            f"The systemic rule is absolute (≥ {l2['systemic_min_types']} coarse types). When few coarse types are tested, "
+            "it means most or all of them: \"3 of 3\" is shown as such, not hidden behind a yes/no.",
+            "N counts the cell types where the set was **scored**, not all tested cell types: a set drops out of a type when "
+            f"fewer than {l2['set_size'][0]} of its genes are tested there, so N can be smaller than the number of cell types."])
+    top = syn[syn["label"] != "exploratory"]
+    if len(top):
+        show(top[["finding", "cell_type", "resource", "feature", "direction", "effect", "significance", "label", "reason", "comment"]],
+             f"{v}: robust and model-dependent findings.")
+    else:
+        display(Markdown("*No robust or model-dependent findings.*"))
+```
+
+## 6. Caveats
+
+::: {.callout-warning title="What L2 cannot show"}
+- GO BP and CollecTRI are ranked by z from 100 permutations and have no p-value (D-050): their findings are exploratory by construction.
+- For the z-ranked resources "GSEA agrees" is a direction check only, and GSEA runs only on the reported GO BP sets.
+- Gene-set scores of overlapping sets are not independent; GO BP terms are grouped by gene overlap, which reduces but does not remove the redundancy.
+- The origin flag (another cell type with higher expression) marks possible ambient RNA or multiplets; it is not proof of either.
+- Check models are adjusted for covariates correlated with the contrast (ex vivo activation score): a finding that weakens there is ambiguous, not refuted.
+- L1c (Milo) is not included in the composition-vs-expression check.
+- **Untested path (correct later):** the *model-dependent* label and the composition rows of the synthesis have not been produced on real data yet (the development data have no check-model results and no composition hits); to verify on the first `resp_vs_priR` run.
+:::
+
+## Reproducibility
+
+```{python}
+rp.session_table(CDIR / "logs")
+```

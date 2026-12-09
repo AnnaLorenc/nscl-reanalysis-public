@@ -1,0 +1,2 @@
+# Pair every notebook with a py:percent script; only the .py is committed.
+formats = "ipynb,py:percent"

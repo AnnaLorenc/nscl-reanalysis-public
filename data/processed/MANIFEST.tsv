@@ -1,0 +1,8 @@
+file	md5	size_bytes	source	date_added
+clean_v1.h5ad	74cb17b1671f555ccbdd3e157047602a	2252120596	analysis/04_cleaning/03_build_objects.py/clean_v1.h5ad	2026-11-17
+clean_v2.h5ad	38a9c979ea3c374237a79a9cf9bb9cd7	2252123474	analysis/04_cleaning/05_build_objects.py/clean_v2.h5ad	2026-11-17
+clean_v2_embedding_v1.h5ad	cedafdd9980ceed2d6f27a0f464bcfba	51487549	analysis/04_cleaning/06_embedding.py/clean_v2_embedding_v1.h5ad	2026-12-01
+clean_v2_embedding_v2.h5ad	e6bd7204b81e1dff2f453f3aa03444af	51420692	analysis/04_cleaning/06_embedding.py/clean_v2_embedding_v2.h5ad	2026-12-01
+clean_v2_embedding_v3.h5ad	de6afca226dcc25334d92b13d8016479	51035871	analysis/04_cleaning/06_embedding.py/clean_v2_embedding_v3.h5ad	2026-12-01
+flagged_v1.h5ad	f9433842dd0e05594cdfc670d4ff0fb0	2272789483	analysis/04_cleaning/03_build_objects.py/flagged_v1.h5ad	2026-11-17
+flagged_v2.h5ad	1f4ca2480eb7760df403acb4c2143b41	2272793312	analysis/04_cleaning/05_build_objects.py/flagged_v2.h5ad	2026-11-17

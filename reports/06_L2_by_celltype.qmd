@@ -1,0 +1,250 @@
+---
+title: "06 L2 — findings per cell type"
+subtitle: "GSE285888 baseline PBMC scRNA-seq: one contrast per render (environment variable CONTRAST). Per fine cell type: findings across resources, the genes behind them, artefact robustness, interpretation. Methods and counts: 06_L2 report. DRAFT"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    embed-resources: true
+    code-fold: true
+    include-in-header:
+      text: |
+        <style>
+        .tabcap { display: block; margin-top: 2.5rem; margin-bottom: 0.4rem; }
+        .cell-output-display table { margin-bottom: 2rem; }
+        table.l2wide { table-layout: fixed !important; width: 100% !important; font-size: 0.8em; }
+        table.l2wide td, table.l2wide th { overflow-wrap: anywhere; white-space: normal; }
+        </style>
+jupyter: scpbmc
+execute:
+  echo: false
+  warning: false
+---
+
+```{python}
+import os
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import Markdown, display
+
+from nsclc_pbmc import report as rp
+from nsclc_pbmc.utils import load_config
+
+cfg = load_config()
+b = cfg["biology06"]
+l2 = b["l2"]
+contrast = os.environ.get("CONTRAST", b["contrasts_run"][0])
+ROOT = Path(os.environ.get("L2_ROOT", "../" + b["results_dir"]))   # as the 06_L2 report
+CDIR = ROOT / contrast
+CTR = b["contrasts"].get(contrast, {})
+num, den = CTR.get("num", "num"), CTR.get("den", "den")
+AC = l2["artefact_check"]
+MODEL_A = os.environ.get("ARTEFACT_MODEL", AC["model"])
+SCORE_A = os.environ.get("ARTEFACT_SCORE", AC["score"])
+pd.set_option("display.max_colwidth", 70)
+_n = {"tab": 0}
+BY_D = "analysis/06_biology/L2d_synthesis/01_synthesis.py"
+
+
+def tsv(p):
+    return pd.read_csv(p, sep="\t") if Path(p).exists() else None
+
+
+def foldable(md, caption, hide=None):
+    """Every table in a box the reader can close (open by default); `hide` = short title of a box that starts closed."""
+    title = hide or caption.split(". ")[0].split(" (")[0][:90]
+    title = title.replace('"', "'")
+    state = "true" if hide else "false"   # Quarto: collapse="true" starts closed, "false" starts open
+    return (f'\n::: {{.callout-note collapse="{state}" title="Table {_n["tab"]}: {title}'
+            + (' (click to open)' if hide else '') + f'"}}\n\n{md}\n\n:::\n')
+
+
+def show(d, caption, digits=2, hide=None):
+    _n["tab"] += 1
+    md = f"[**Table {_n['tab']}.** {caption}]{{.tabcap}}\n\n" + d.round(digits).fillna("").to_markdown(index=False)
+    display(Markdown(foldable(md, caption, hide)))
+
+
+def show_wide(d, caption, widths, digits=2, hide=None):
+    """Numbered HTML table with fixed column widths (% of the page; columns not listed share the rest);
+    long names may wrap at underscores and semicolons."""
+    import html as _h
+    _n["tab"] += 1
+    rest = (100 - sum(widths.values())) / max(1, len([c for c in d.columns if c not in widths]))
+    cols = "".join(f'<col style="width:{widths.get(c, rest):.1f}%">' for c in d.columns)
+    def cell(x):
+        if isinstance(x, float):
+            return "" if pd.isna(x) else f"{x:.{digits}f}"
+        return _h.escape(str(x)).replace("_", "_<wbr>").replace(";", ";<wbr>")
+    head = "".join(f"<th>{_h.escape(c).replace('_', '_<wbr>')}</th>" for c in d.columns)
+    body = "".join("<tr>" + "".join(f"<td>{cell(x)}</td>" for x in r) + "</tr>" for r in d.itertuples(index=False))
+    tab = (f'<table class="table table-sm l2wide" data-quarto-disable-processing="true">'
+           f"<colgroup>{cols}</colgroup><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
+    md = f"[**Table {_n['tab']}.** {caption}]{{.tabcap}}\n\n```{{=html}}\n{tab}\n```\n"
+    md = f"\n::: {{.column-page-left}}\n\n{md}\n\n:::\n"   # wider than the text column, to the left only: .column-page also
+    # covers the right margin, where Quarto then hides the table of contents
+    display(Markdown(foldable(md, caption, hide)))
+
+
+SET_W = {"theme": 11, "resource": 6, "feature": 12, "dir": 3, "effect": 4, "label": 7, "artefact_verdict": 7, "kept": 4,
+         "artefact_rho_within": 5, "artefact_rho": 4, "candidate_sources": 37}
+GENE_W = {"gene": 7, "dir": 3, "log2FC": 5, "padj": 5, "label": 7, "reason": 14, "artefact_verdict": 7, "kept": 5,
+          "artefact_rho_within": 5, "candidate_sources": 42}
+
+
+def note(kind, title, lines, collapse=False):
+    c = ' collapse="true"' if collapse else ""
+    display(Markdown(f'\n::: {{.callout-{kind}{c} title="{title}"}}\n\n' + "\n".join(f"- {l}" for l in lines) + "\n\n:::\n"))
+
+
+def arrow(x):
+    return "↑" if x > 0 else "↓"
+
+
+VARIANTS = [f"{lv}_min{mc}" for lv in l2["report_levels"] for mc in b["variants"]["min_cells"]
+            if (CDIR / f"{lv}_min{mc}").is_dir()]
+inputs = tsv(CDIR / "l2_inputs.tsv")
+perm_found = inputs is not None and bool(inputs.loc[inputs["kind"] == "perm_stats", "present"].any())
+```
+
+```{python}
+#| output: asis
+if not perm_found:
+    note("warning", "DEVELOPMENT DATA: not interpretable",
+         [f"L2 outputs read from `{ROOT}` (old 061 results, contrast {contrast}).",
+          "No permutation null: every finding is *exploratory*; the tables show the layout, not results.",
+          f"Artefact-adjusted model: `{MODEL_A}`, artefact score `{SCORE_A}` (stand-ins on the 061 data for "
+          f"`{AC['model']}` / `{AC['score']}`)."])
+```
+
+**How to read this report.** One section per cell type (`{python} ", ".join(l2["report_levels"])`, min `{python} b["variants"]["min_cells"][0]` cells per profile). ↑ = higher in `{python} num`, ↓ = higher in `{python} den`. Each section has:
+
+1. **Findings across resources:** reported pathway / TF / gene sets of all four resources (PROGENy, CollecTRI, Hallmark, GO BP; explained in the 06_L2 report, section 2), grouped into **themes** (sets of this cell type that rest on the same genes: their *leading genes*, the genes pushing the score with |Wald stat| ≥ `{python} l2["theme"]["lead_min_abs_stat"]`, overlap by ≥ `{python} l2["theme"]["min_overlap"]` of the smaller list and ≥ `{python} l2["theme"]["min_shared"]` genes; named after the strongest set; a theme of one set does not share its genes with another).
+2. **Genes behind them:** driver genes that drive ≥ 2 reported sets, with their own L1d result. Several sets resting on the same few genes are one signal seen several times, not independent evidence.
+3. **Artefact robustness** (minimum check: per-patient correlation with the artefact score): see the box below.
+4. **Interpretation** (draft, written from the real results; empty on development data).
+
+```{python}
+#| output: asis
+note("note", "Artefact robustness: the three checks and the verdict", [
+    f"(1) **Correlation within groups (minimum check):** Spearman ρ between the finding's per-patient value (set: "
+    f"per-patient activity from L2b; gene: log2 CPM) and the artefact score `{SCORE_A}`, computed **within groups** "
+    "(ranks centred per group), because the score itself differs between the groups (D-040) and any real group "
+    f"difference would otherwise correlate with it. |ρ within| ≥ {AC['max_abs_rho']} (arbitrary) = "
+    "follows the artefact. The overall ρ is shown next to it.",
+    f"(2) **Effect kept:** the effect in `{MODEL_A}` (artefact score as covariate) as a share of the primary effect "
+    f"(gene log2FC, set score, composition log ratio); < {AC['min_effect_kept']:.0%} or a sign flip fails (convention). "
+    "The same measure, with the irAE model, fills source d."
+    "(3) **Nuisance:** gene not in a nuisance list; set not driven by nuisance genes.",
+    "**Verdict:** *sensitive* = any check fails (the failed check is named); *robust* = all pass; *robust (correlation "
+    "only, …)* = (1) and (3) pass, (2) not available; *not checked* = no per-patient value.",
+    "The artefact score is lower in resp than in priR (D-040), so a finding of the contrast can correlate with it "
+    "through the groups alone: *sensitive* means ambiguous (handling or biology), not refuted."])
+```
+
+```{python}
+#| output: asis
+for v in VARIANTS:
+    d = CDIR / v / "L2d_synthesis"
+    syn, ov = tsv(d / "synthesis.tsv"), tsv(d / "gene_overlap.tsv")
+    if syn is None:
+        rp.placeholder(f"L2d synthesis {v}", BY_D)
+        continue
+    de = inputs[(inputs["kind"] == "de") & (inputs["model"] == (l2["hit_models"] or b["pydeseq2"]["perm_models"])[0])
+                & (inputs["level"] + "_min" + inputs["min_cells"].astype(str) == v)] if inputs is not None else None
+    for ct in sorted(syn.loc[syn["finding"] != "ratio", "cell_type"].unique()):   # ratio rows are not one cell type (06_L2 report)
+        s = syn[syn["cell_type"] == ct]
+        display(Markdown(f"\n\n## {ct}\n\n"))
+        # header: patients, hits, composition
+        n_txt = ""
+        if de is not None and len(de[de["cell_type"] == ct]):
+            r0 = de[de["cell_type"] == ct].iloc[0]
+            labels = [lab for labs in CTR.get("groups", {}).values() for lab in labs]   # response labels of the contrast
+            n_txt = ", ".join(f"{lab}: {int(r0[f'n_{lab}'])}" for lab in labels if pd.notna(r0.get(f"n_{lab}")))
+        genes, sets, comp = s[s["finding"] == "gene"], s[s["finding"] == "set"], s[s["finding"] == "composition"]
+        comp_txt = ("; ".join(f"{arrow(r.direction)} proportion ({r.resource}, FDR {r.significance:.3g})" for r in comp.itertuples())
+                    or "no L1b composition hit")
+        display(Markdown(f"Patients per response label: {n_txt or 'n/a'} · L1d hits: {len(genes)} "
+                         f"({(genes['direction'] > 0).sum()} ↑, {(genes['direction'] < 0).sum()} ↓) · "
+                         f"reported sets: {len(sets)} · composition: {comp_txt}"))
+        # 1. findings across resources, by theme
+        if len(sets):
+            t = sets.assign(dir=sets["direction"].map(arrow), abs_eff=sets["effect"].abs()).sort_values(
+                ["theme", "abs_eff"], ascending=[True, False])
+            show_wide(t.assign(kept=t["artefact_effect_kept"].map(lambda x: f"{x:.0%}" if pd.notna(x) else ""))[
+                    ["theme", "resource", "feature", "dir", "effect", "label", "artefact_verdict", "kept",
+                     "artefact_rho_within", "artefact_rho", "candidate_sources"]],
+                 f"{ct}: reported sets of all resources, grouped by theme. effect = z (null) or ULM t (no null); "
+                 f"kept = effect kept with the artefact score in the model; artefact_rho_within / artefact_rho = Spearman ρ "
+                 f"of the per-patient activity with `{SCORE_A}` within groups / overall; candidate_sources a–g as in "
+                 "the How-to-read box of the 06_L2 report.", SET_W)
+            th = t.groupby("theme").agg(sets=("feature", "size"), resources=("resource", lambda x: ", ".join(sorted(set(x)))),
+                                        directions=("dir", lambda x: "".join(sorted(set(x)))),
+                                        sensitive=("artefact_verdict", lambda x: int((x == "sensitive").sum())))
+            show_wide(th.reset_index().sort_values("sets", ascending=False),
+                      f"{ct}: themes (counts of sets; `sensitive` = sets with artefact verdict *sensitive*).",
+                      {"theme": 45, "sets": 8, "resources": 25, "directions": 10, "sensitive": 12})
+        # 2. genes behind them
+        if ov is not None:
+            o = ov[(ov["cell_type"] == ct) & (ov["n_sets"] >= 2)]
+            if len(o):
+                show(o[["gene", "n_sets", "n_resources", "log2FC", "padj", "L1d_hit", "nuisance_gene", "themes"]].head(25),
+                     f"{ct}: driver genes shared by ≥ 2 reported sets (top 25 by number of sets); log2FC / padj = the "
+                     "gene's own L1d result (primary model); L1d_hit = padj < "
+                     f"{b['pydeseq2']['alpha']}.")
+        # gene hits with artefact verdict
+        if len(genes):
+            gh = genes.assign(dir=genes["direction"].map(arrow), abs_eff=genes["effect"].abs()).sort_values("abs_eff", ascending=False)
+            show_wide(gh.assign(kept=gh["artefact_effect_kept"].map(lambda x: f"{x:.0%}" if pd.notna(x) else ""))[
+                     ["feature", "dir", "effect", "significance", "label", "reason", "artefact_verdict", "kept",
+                      "artefact_rho_within", "candidate_sources"]].rename(columns={"feature": "gene", "effect": "log2FC", "significance": "padj"}),
+                 f"{ct}: L1d gene hits with checks and artefact verdict (sorted by |log2FC|).", GENE_W,
+                 hide=f"{ct}: {len(genes)} gene hits")
+        # 3. artefact summary and plot
+        sl = inputs[(inputs["cell_type"] == ct) & (inputs["level"] + "_min" + inputs["min_cells"].astype(str) == v)]["slug"]
+        slug = sl.iloc[0] if len(sl) else "".join(ch if ch.isalnum() else "_" for ch in ct).lower()   # L0 slug, as L2d
+        png = d / "figures" / f"artefact_{slug}.png"
+        if png.exists():
+            rp.figure(os.path.relpath(png.resolve(), Path.cwd()),
+                      f"{ct}: top {AC['plot_top']['sets']} sets and {AC['plot_top']['genes']} genes by |effect|; per-patient "
+                      f"value against `{SCORE_A}`, coloured by group; ρ overall, ρ within groups, effect kept in `{MODEL_A}`. "
+                      "A finding that follows the artefact within each group is suspicious; one where only the group "
+                      "clouds differ is ambiguous (the score differs between groups).", by=BY_D)
+        av = s["artefact_verdict"].value_counts()
+        display(Markdown(f"**Artefact robustness ({ct}):** " + ", ".join(f"{k}: {n}" for k, n in av.items()) + " (counts of findings)."))
+        # 4. interpretation
+        if perm_found:
+            note("note", f"Interpretation: {ct} (to be written)", ["(not written yet)"])
+        else:
+            display(Markdown("*Interpretation: not written on development data.*"))
+```
+
+## Across cell types
+
+```{python}
+#| output: asis
+for v in VARIANTS:
+    syn = tsv(CDIR / v / "L2d_synthesis" / "synthesis.tsv")
+    if syn is None:
+        continue
+    s = syn[syn["finding"] == "set"]
+    g = s.groupby(["resource", "feature", "direction"]).agg(
+        k=("cell_type", "nunique"), N=("types_tested", "max"), coarse=("coarse_types_same_direction", "max"),
+        robust_to_artefact=("artefact_verdict", lambda x: int(x.str.startswith("robust").sum())),
+        which=("cell_type", lambda x: ", ".join(sorted(set(x))))).reset_index()
+    g = g[g["k"] >= 2].sort_values(["k", "coarse"], ascending=False)
+    g["dir"] = g["direction"].map(arrow)
+    g["k_of_N"] = g["k"].astype(int).astype(str) + " of " + g["N"].astype(int).astype(str)
+    show(g[["resource", "feature", "dir", "k_of_N", "coarse", "robust_to_artefact", "which"]].head(40),
+         f"{v}: sets reported in the same direction in ≥ 2 cell types (top 40). k of N = reported in k of the N types where "
+         f"the set was scored; coarse = number of distinct coarse types among them (systemic if ≥ {l2['systemic_min_types']}); "
+         "robust_to_artefact = cell types where the artefact verdict is robust.")
+```
+
+## Reproducibility
+
+```{python}
+rp.session_table(CDIR / "logs")
+```

@@ -1,0 +1,832 @@
+---
+title: "06 L1 — contrast analyses: variance, composition and expression"
+subtitle: "GSE285888 baseline PBMC scRNA-seq: one contrast per render (environment variable CONTRAST; default the first of `contrasts_run`), L1a, L1b, L1d, both CellTypist levels."
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    code-fold: true
+    include-in-header:
+      text: |
+        <style>
+        .tabcap { display: block; margin-top: 2.5rem; margin-bottom: 0.4rem; }
+        .cell-output-display table { margin-bottom: 2rem; }
+        </style>
+jupyter: scpbmc
+execute:
+  echo: false
+  warning: false
+---
+
+```{python}
+import os
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from IPython.display import Markdown, display
+
+from nsclc_pbmc import report as rp
+from nsclc_pbmc.utils import load_config
+
+cfg = load_config()
+b = b06 = cfg["biology06"]
+contrast = os.environ.get("CONTRAST", b["contrasts_run"][0])   # set by Snakemake (rule report_06_L1)
+CTR = b["contrasts"][contrast]
+num, den, alpha = CTR["num"], CTR["den"], b["pydeseq2"]["alpha"]
+alpha_c = b["composition"]["alpha"]                     # L1b hits, propeller and sccomp (0.1, as L1d)
+GROUPS = {g: "+".join(rs) for g, rs in CTR["groups"].items()}   # e.g. resp -> CR+AR
+HIGH, LOW = "Immune_All_High", "Immune_All_Low"
+LEVELS = [lv for lv in (HIGH, LOW) if lv in b06["variants"]["levels"]]
+MAIN = int(b["min_cells_profile"])                     # main threshold (D-008); results shown in full
+THR = [int(t) for t in b06["variants"]["min_cells"]]
+OTHER = [t for t in THR if t != MAIN]
+STRICT = OTHER[0] if OTHER else MAIN
+MODELS = list(b["models_run"])   # models fitted (config models_run)
+SENS = [m for m in MODELS if m != "primary"]
+_perm_other = [m for m in b["pydeseq2"]["perm_models"] if m != "primary"]   # permuted, null not shown in this report
+PERM_NOTE = (f"; the null of {', '.join(_perm_other)} is computed (for L2b) but not shown here" if _perm_other else "")
+VSET = contrast                                        # L1a `set` column = the contrast
+PB = "../" + b06["pseudobulk_dir"]
+# Rule used by the automatic summaries (descriptive, not a test): a sensitivity model "changes the result" in a
+# cell type if fewer than KEEP of the primary hits stay significant with the same direction, or the number of hits
+# changes by more than a factor CHANGE.
+KEEP, CHANGE = 0.5, 2.0
+pd.set_option("display.max_colwidth", 120)
+_n = {"fig": 0, "tab": 0}
+SUMMARY = {}
+
+
+def var(lv, mc): return f"{lv}_min{mc}"
+def vdir(lv, mc): return f"../{b['results_dir']}/{contrast}/{var(lv, mc)}"
+def r1(lv, mc): return f"{vdir(lv, mc)}/L1a_variance"
+def r2(lv, mc): return f"{vdir(lv, mc)}/L1b_composition"
+def r3(lv, mc): return f"{vdir(lv, mc)}/L1d_de"
+
+
+def tsv(p, **kw):
+    """Read a TSV if it exists, else None."""
+    return pd.read_csv(p, sep="\t", **kw) if Path(p).exists() else None
+
+
+def fig(p, caption, by):
+    _n["fig"] += 1
+    rp.figure(p, f"Figure {_n['fig']}. {caption}", by=by)
+
+
+def table_md(d, caption, digits=3, collapse=False):
+    _n["tab"] += 1
+    md = d.round(digits).fillna("").to_markdown(index=False)
+    return (f"[**Table {_n['tab']}.** {caption}]{{.tabcap}}\n\n"   # .tabcap: space above the caption (CSS in the header)
+            + (rp.collapse_md(md, len(d)) if collapse else md))
+
+
+def show(d, caption, digits=3):
+    display(Markdown(table_md(d, caption, digits, collapse=True)))
+
+
+def collapsed(title, body):
+    """A closed box the reader can open (used for long per-cell-type material)."""
+    display(Markdown(f'::: {{.callout-note collapse="true" title="{title}"}}\n{body}\n:::'))
+
+
+def placeholder_if_missing(p, what, by):
+    if not Path(p).exists():
+        rp.placeholder(what, by)
+        return True
+    return False
+
+
+def auto(part, lines):
+    """Automatic, descriptive summary of a part (facts and the stated rule; the interpretation is the author's)."""
+    lines = [l for l in lines if l]
+    SUMMARY[part] = lines
+    display(Markdown('::: {.callout-note title="Automatic summary (descriptive)"}\n'
+                     + "\n".join(f"- {l}" for l in lines) + "\n:::"))
+
+
+def fmt_list(items, empty="none"):
+    items = [str(i) for i in items]
+    return ", ".join(items) if items else empty
+
+
+BY_PB = "analysis/06_biology/L0_shared/01_pseudobulk.py"
+BY_H = "analysis/06_biology/L0_shared/02_celltype_hierarchy.py"
+BY_R1 = "analysis/06_biology/L1a_variance/01_varpart.R"
+BY_R2 = "analysis/06_biology/L1b_composition/01_propeller.R"
+BY_SCC = "analysis/06_biology/L1b_composition/02_sccomp.R"
+BY_R3 = "analysis/06_biology/L1d_de/01_pydeseq2.py"
+BY_PERM = " --permutations-only (snakemake step06_permutations)"
+BY_NUIS = "analysis/06_biology/L1a_variance/02_nuisance_by_group.py"
+
+# ---- cell types of both levels, each coarse type followed by its fine types (data-based assignment) ----
+index = {lv: tsv(f"{PB}/{lv}/index.tsv") for lv in LEVELS}
+hier = tsv(f"{PB}/celltype_hierarchy.tsv")
+slug_of = {lv: dict(zip(d["cell_type"], d["slug"])) for lv, d in index.items() if d is not None}
+ROWS = []   # (level, cell_type, label shown)
+PARENT = {}   # label of a fine row -> its coarse type
+if index.get(HIGH) is not None:
+    for coarse in index[HIGH]["cell_type"]:
+        ROWS.append((HIGH, coarse, f"**{coarse}**"))
+        if hier is not None and index.get(LOW) is not None:
+            fines = hier[hier["coarse_type"] == coarse]
+            for _, h in fines.iterrows():
+                if h["fine_type"] in slug_of.get(LOW, {}):
+                    mark = f" (split: {h['share']:.0%})" if h["split"] else ""
+                    ROWS.append((LOW, h["fine_type"], f"↳ {h['fine_type']}{mark}"))
+                    PARENT[f"↳ {h['fine_type']}{mark}"] = coarse
+if index.get(LOW) is not None:   # fine types without an assignment (hierarchy missing) at the end
+    shown = {(lv, c) for lv, c, _ in ROWS}
+    ROWS += [(LOW, c, f"↳ {c}") for c in index[LOW]["cell_type"] if (LOW, c) not in shown]
+
+
+LABEL = {(lv, ct): label for lv, ct, label in ROWS}
+
+
+def grouped(values, columns):
+    """Table with one row per (level, cell type) in ROWS order; `values(level, cell_type)` returns a dict."""
+    out = []
+    for lv, ct, label in ROWS:
+        v = values(lv, ct)
+        if v is not None:
+            out.append({"cell type": label, **{c: v.get(c, "") for c in columns}})
+    return pd.DataFrame(out, columns=["cell type", *columns])
+
+
+_NOT_TESTED_SHOWN = []
+
+
+def show_tested(t, caption, key):
+    """Show the cell types tested at the main threshold (`key` column filled, not "not tested"/"no"); the others
+    follow in a closed box. A fine type shown without its coarse row gets the coarse type in brackets."""
+    ok = ~t[key].astype(str).isin(["", "nan", "not tested", "no"])
+    shown = t[ok].copy()
+    kept = set(shown["cell type"])
+    shown["cell type"] = [f"{c} (under {PARENT[c]})" if c in PARENT and f"**{PARENT[c]}**" not in kept else c
+                          for c in shown["cell type"]]
+    show(shown, caption)
+    if (~ok).any() and not _NOT_TESTED_SHOWN:   # the list of untested cell types is shown once (first table)
+        _NOT_TESTED_SHOWN.append(True)
+        rest = t[~ok].copy()
+        rest["cell type"] = [f"{c} (under {PARENT[c]})" if c in PARENT else c for c in rest["cell type"]]
+        collapsed(f"Not tested at {MAIN} cells: {(~ok).sum()} cell type{'s' if (~ok).sum() > 1 else ''}",
+                  table_md(rest, f"Cell types not tested at {MAIN} cells (same columns as the table above)."))
+```
+
+```{python}
+display(Markdown(
+    f"**Contrast `{contrast}`:** {num} ({GROUPS[num]}) vs {den} ({GROUPS[den]}); only these patients enter the "
+    f"models (D-038). Every table and plot below is drawn from the output files of the analysis scripts (`analysis/06_biology/`)."
+    f" Each part ends with an **Automatic summary**, which states facts and applies a stated "
+    f"rule. Effects are **{num} relative to {den}**: a "
+    f"positive log2FC or a PropRatio above 1 means higher in {num}."))
+```
+
+```{python}
+display(Markdown(
+    f"**Cell types:** both CellTypist levels side by side. Each coarse type (`{HIGH}`, **bold**) is followed by "
+    f"the fine types (`{LOW}`, ↳) whose cells mostly carry that coarse label (assignment from the data; fine types "
+    f"with less than 80 % of their cells in one coarse type are marked *split*). The two models label cells "
+    f"independently, so a fine type is not strictly a subset of its coarse type. **Thresholds:** results in full "
+    f"for profiles with at least {MAIN} cells (D-008 main), compared with {fmt_list(OTHER)} cells (strict). "
+    f"**Rule of the automatic summaries:** a sensitivity model *changes the result* in a cell type if fewer than "
+    f"{KEEP:.0%} of the primary hits stay significant with the same direction, or if the number of hits changes by "
+    f"more than a factor {CHANGE:g}. Descriptive, not a test."))
+```
+
+```{python}
+_pm = tsv(f"{PB}/patient_meta.tsv")
+_n_grp = ({g: int(_pm["response"].astype(str).isin(rs).sum()) for g, rs in CTR["groups"].items()}
+          if _pm is not None else {})
+_nn = (f"{num} {_n_grp[num]} and {den} {_n_grp[den]} patients" if _n_grp else f"{num} and {den} patients")
+_out = sorted(set(_pm["response"].astype(str)) - {r for rs in CTR["groups"].values() for r in rs}) if _pm is not None else []
+display(Markdown(
+    f"**Question.** Before treatment, do PBMC of {num} patients ({GROUPS[num]}) differ from those of {den} patients "
+    f"({GROUPS[den]}), in the sources of between-patient variance, in cell-type composition or in expression within "
+    "cell types?\n\n"
+    f"**Data.** Frozen `clean_v2.h5ad` (step 04; md5 checked against `data/processed/MANIFEST.tsv`), CellTypist labels at "
+    f"two levels, raw counts summed per patient × cell type. {_nn}; not in this contrast: {fmt_list(_out)}.\n\n"
+    "**Method.** L1a: variance partitioning (variancePartition) of the contrast group and the nuisance variables "
+    "(irAE category, ex vivo activation score, cells per profile), with a permutation null. L1b: propeller (primary) "
+    "and sccomp (sensitivity) on cell-type proportions; ratios of cell-type groups and sister groups (limma on log "
+    "ratios, beta-binomial check; D-054). L1d: pseudobulk DE with PyDESeq2 (Wald test, apeGLM-shrunk "
+    f"log2FC), edgeR filterByExpr gene filter, permutation null ({b['pydeseq2']['n_perm']} permutations, model(s) "
+    f"{fmt_list(b['pydeseq2']['perm_models'])}). Models fitted (L1b, L1d; config `models_run`): "
+    + "; ".join(f"{m} (covariates: {fmt_list(b['models'][m]['covariates']) if b['models'][m]['covariates'] else 'none'}"
+                + (f"; without {fmt_list(b['models'][m]['exclude_samples'])}" if b['models'][m]['exclude_samples'] else "")
+                + ")" for m in MODELS)
+    + "; the models other than primary are checks of the primary findings. No sex model "
+    "(one woman among the patients of the primary contrast).\n\n"
+    f"**Caveats.** {_nn}: power is low and between-patient variance is hard to estimate. Baseline differences describe "
+    "a state associated with the later outcome, not a treatment effect. CellTypist labels are per-cell predictions; "
+    "fine types are exploratory (D-028). The contrast is associated with irAE and with the ex vivo activation score "
+    ", so adjusting for either removes part of the contrast. No batch variable exists."))
+```
+
+## Summary
+
+::: {.callout-tip title="Conclusion (draft)"}
+Composition and ratios of cell-type groups do not differ between responders (CR + AR) and priR. Expression differences beyond the permutation false-hit level are found in monocytes (classical and non-classical), CD16− NK cells and MAIT cells; in most cell types they change when the ex vivo activation score is added (check model), so part of them may reflect sample handling. The contrast group explains little variance and goes with irAE category. Preliminary: the L1a permutation null and sccomp were not run.
+:::
+
+## 1. Patients, cell types and profiles
+
+```{python}
+pm = tsv(f"{PB}/patient_meta.tsv")
+if pm is None:
+    rp.placeholder("Patient table of the pseudobulk input", BY_PB)
+else:
+    _g = pm["response"].astype(str).map({r_: g for g, rs in CTR["groups"].items() for r_ in rs}).fillna("not in contrast")
+    show(pd.crosstab([_g.rename("group"), pm["response"]], pm["irae_cat"], margins=True).reset_index(),
+         "Patients by contrast group, response and irAE category (response is not independent of irAE; NE are all "
+         "severe).")
+placeholder_if_missing(f"{PB}/celltype_hierarchy.tsv", "Fine -> coarse assignment", BY_H)
+
+
+def profiles(lv, ct):
+    out = {}
+    for mc in THR:
+        s = tsv(f"{r3(lv, mc)}/de_summary_pydeseq2.tsv")
+        if s is None:
+            continue
+        r = s[(s["cell_type"] == ct) & s["model"].isin(["primary", "all"])]
+        if len(r):
+            r = r.iloc[0]
+            out[f"{den}/{num} ({mc})"] = f"{r[f'n_{den}']}/{r[f'n_{num}']}"
+            out[f"tested ({mc})"] = "yes" if r["status"] == "ok" else "no"
+    idx = index.get(lv)
+    if idx is not None:
+        out["cells"] = int(idx.loc[idx["cell_type"] == ct, "n_cells"].iloc[0])
+    return out
+
+
+cols = ["cells"] + [c for mc in THR for c in (f"{den}/{num} ({mc})", f"tested ({mc})")]
+t = grouped(profiles, cols)
+if len(t):
+    show_tested(t, f"Cells and profiles per arm ({den}/{num}) entering L1d at each threshold (cells per profile in brackets); "
+            f"a cell type is tested with >= {b['min_patients_per_arm']} {num} and {den} profiles (D-008).",
+                f"tested ({MAIN})")
+_skip = {lv: cts for lv, cts in b["pydeseq2"].get("skip_cell_types", {}).items() if cts and lv in LEVELS}
+if _skip:
+    display(Markdown("**Not run in L1d by decision (config `pydeseq2.skip_cell_types`, D-051):** "
+                     + "; ".join(f"{lv}: {fmt_list(cts)}" for lv, cts in _skip.items())
+                     + ". These profiles sum subsets too different in expression to read a difference as DE; the "
+                     "subsets are tested at the fine level. They stay in L1a and L1b."))
+if hier is not None:
+    sp = hier[hier["split"]]
+    if len(sp):
+        show(sp[["fine_type", "coarse_type", "share", "second_coarse_type", "second_share", "n_cells"]],
+             "Fine types whose cells are split between coarse types (share of cells in the assigned coarse type).")
+```
+
+## 2. L1a — Variance partitioning
+
+How much of the between-patient variation in each cell type is explained by the contrast group (`{python} num` vs `{python} den`), compared with irAE category, the ex vivo activation score and the number of cells per profile? Only the patients of the contrast enter. Fractions of correlated variables (group and irAE) cannot be separated, and with this few patients each fraction is imprecise.
+
+**Nuisance variables.** `irae_cat`: irAE category (none, mild/moderate, severe). `log_n_cells`: log10 of the number of cells summed into the profile. Ex vivo artefact scores (D-027), one value per patient; **only `artefact_ex_vivo` is used**, the other three are described for reference: the mean over **all cells** of the received object of a per-cell score (scanpy `score_genes`: mean expression of the gene set minus that of random genes with similar expression; step 03, `analysis/03_qc_batch/06_artefact_scores.py`):
+
+- `artefact_ex_vivo`: ex vivo activation, the 9 genes of Marsh *et al.* 2022 as used for PBMC by Andriamboavonjy *et al.* 2023 (JUNB, JUN, FOS, DUSP1, NFKBIA, ZFP36, DDIT4, CXCR4, CCL4; D-040).
+- `artefact_hypoxia`: MSigDB Hallmark HYPOXIA.
+- `artefact_storage`: sampling-time (storage) score of Massoni-Badosa *et al.* 2020, genes up minus genes down in PBMC kept > 2 h at room temperature before processing (67 up, 181 down).
+- `artefact_tnf_nfkb`: MSigDB Hallmark TNFA_SIGNALING_VIA_NFKB.
+
+Caveats: the scores are computed before cleaning and over all cell types, so they mix handling with cell state and composition; handling and in vivo activation cannot be separated (no processing dates); the ex vivo score is lower in resp than priR.
+
+**Nuisance variables by group (confounding check).** One value per patient of the contrast. Artefact scores: exact Wilcoxon rank-sum test (all assignments of the group labels to the patients) and rank-biserial r = P(`{python} num` > `{python} den`) − P(`{python} num` < `{python} den`) over all patient pairs, with a bootstrap 95 % CI (patients resampled within each group). irAE (any vs none): Fisher exact test and Cramér's V. Descriptive; no correction across variables. A variable that differs between the groups is a confounder: genes that respond to it look like group differences in the primary model, and adjusting for it also removes part of the group contrast.
+
+```{python}
+_nb = f"../{b['results_dir']}/{contrast}/L1_nuisance"
+nb = tsv(f"{_nb}/nuisance_by_group.tsv")
+if nb is None:
+    rp.placeholder("Nuisance variables by group", BY_NUIS)
+else:
+    show(nb.drop(columns=["test"]), f"Nuisance variables by contrast group ({num} vs {den}; r < 0 = lower in {num}). "
+         "`used_in_models`: covariate of a model in `models_run`.")
+    fig(f"{_nb}/figures/artefact_scores_by_group.png",
+        f"Artefact scores per patient by group (one point = one patient; line = median; red = irAE any). "
+        f"Exact Wilcoxon p and rank-biserial r as in the table.", by=BY_NUIS)
+    _sig = nb[nb["p"] < 0.05]
+    auto("Nuisance variables by group", [
+        f"{len(_sig)} of {len(nb)} variables differ between {num} and {den} at uncorrected p < 0.05: "
+        + fmt_list(f"{r.variable} ({r.effect.split(' (')[0]} {r.estimate:.2f}, p = {r.p:.3f})" for r in _sig.itertuples()) + "."])
+```
+
+**Cramér's V** (reported per cell type for group × irAE category, on the patients that enter L1a for that cell type) measures how strongly two categorical variables are associated: 0 = no association (group says nothing about irAE category), 1 = one determines the other. Conventional reading for a table with two rows: about 0.1 weak, 0.3 moderate, 0.5 or more strong. The higher it is, the less the variance fractions of group and irAE can be told apart: variance that belongs to one may be assigned to the other. With this few patients V is imprecise and biased upward; it is a warning for interpretation, not a test.
+
+**Genes.** Per cell type, the `{python} b06["varpart"]["fit_genes"]` most variable genes (log-CPM, after the expression filter and without the exclusion-set genes) are fitted, and the permutations use the same genes. The fractions therefore describe the most variable genes, not the whole transcriptome: they are higher than an average over all genes would be. The selection does not use the group labels, so the permutation test stays valid.
+
+**How to read the fractions.** variancePartition requires categorical variables (here the contrast group and irAE category) to be random effects. The group has only two levels, so its variance is estimated from two group means: imprecise, and exactly 0 for many genes (column *share 0*). The fractions are therefore **descriptive**; whether the group explains more variance than chance is judged only by the permutation p, which applies the same estimator to permuted labels. A fixed-effect version is planned as a sensitivity check.
+
+```{python}
+vs = {(lv, mc): tsv(f"{r1(lv, mc)}/varpart_summary.tsv") for lv in LEVELS for mc in THR}
+vp = {(lv, mc): tsv(f"{r1(lv, mc)}/varpart_permutation_summary.tsv") for lv in LEVELS for mc in THR}
+if all(v is None for v in vs.values()):
+    rp.placeholder("Variance partitioning summaries", BY_R1)
+if all(v is None for v in vp.values()):
+    rp.placeholder("L1a permutation null", BY_R1 + BY_PERM)
+
+
+R1_COLS = ["group", "share 0", "perm p", "Cramér's V (group × irAE)", "largest other variable"]
+
+
+def r1_values(lv, ct, mc):
+    out = {}
+    d = vs[(lv, mc)]
+    if d is not None:
+        d = d[(d["set"] == VSET) & (d["cell_type"] == ct)]
+        f = d.set_index("variable")["mean_fraction"]
+        if "group" in f:
+            out["group"] = round(f["group"], 3)
+            if "share_genes_eq_0" in d:
+                out["share 0"] = round(d.set_index("variable").loc["group", "share_genes_eq_0"], 2)
+            out["Cramér's V (group × irAE)"] = round(d["cramers_v_group_irae"].iloc[0], 2)
+            rest = f.drop([x for x in ("group", "Residuals") if x in f])
+            if len(rest):
+                out["largest other variable"] = f"{rest.idxmax()} {rest.max():.3f}"
+    p = vp[(lv, mc)]
+    if p is not None:
+        p = p[(p["set"] == VSET) & (p["cell_type"] == ct)]
+        if len(p):
+            out["perm p"] = round(p["perm_p"].iloc[0], 3)
+    return out
+
+
+t1 = grouped(lambda lv, ct: r1_values(lv, ct, MAIN), R1_COLS)
+if len(t1):
+    show_tested(t1, f"Profiles with at least {MAIN} cells: mean variance fraction of the contrast group, share of genes whose group "
+                "fraction is 0, permutation p (group labels permuted among patients), Cramér's V of group × irAE category on the patients of that "
+                "cell type, and the variable with the largest mean fraction other than group.", "group")
+for mc in OTHER:
+    t1o = grouped(lambda lv, ct: r1_values(lv, ct, mc), R1_COLS)
+    t1o = t1o[~t1o["group"].astype(str).isin(["", "nan"])]
+    if len(t1o):
+        collapsed(f"Same table at {mc} cells per profile (strict threshold)",
+                  table_md(t1o, f"As the table above, for profiles with at least {mc} cells."))
+```
+
+```{python}
+for lv in LEVELS:
+    d = vs[(lv, MAIN)]
+    fig(f"{r1(lv, MAIN)}/figures/varpart_summary_{lv}.png", f"{lv} ({MAIN} cells): mean variance fraction over "
+        "genes, per variable and cell type (descriptive; the group is judged only by its permutation p).", BY_R1)
+    if d is not None:
+        w = d[d["set"] == VSET].pivot_table(index="cell_type", columns="variable", values="mean_fraction")
+        collapsed(f"All variables, {lv} ({MAIN} cells)", table_md(w.reset_index(), f"Mean variance fraction over "
+                  f"genes, per cell type and variable ({lv}, {MAIN} cells)."))
+    fig(f"{r1(lv, MAIN)}/figures/pca_{lv}.png", f"Pseudobulk PCA ({lv}, {MAIN} cells), PC1 vs PC2, coloured by "
+        "response; one point = one patient. First panel: all cells of a patient summed into one profile; then one "
+        "panel per cell type. Genes of the exclusion sets (V(D)J segments, sex, haemoglobin; 04 §4.3.2, D-022) are left "
+        "out before the most variable genes are chosen.", BY_R1)
+    imgs = [f"![{c}]({r1(lv, MAIN)}/figures/varpart_{lv}_{s}_{VSET}.png)" for c, s in slug_of.get(lv, {}).items()
+            if Path(f"{r1(lv, MAIN)}/figures/varpart_{lv}_{s}_{VSET}.png").exists()]
+    if imgs:
+        collapsed(f"Variance fractions per gene, {lv} ({MAIN} cells), one figure per cell type", "\n\n".join(imgs))
+```
+
+```{python}
+lines = []
+for lv in LEVELS:
+    d = vs[(lv, MAIN)]
+    if d is None:
+        continue
+    d = d[d["set"] == VSET]
+    r = d[d["variable"] == "group"].set_index("cell_type")["mean_fraction"].sort_values(ascending=False)
+    lines.append(f"{lv}, group fraction ({MAIN} cells): highest in " + ", ".join(f"{k} {v:.3f}" for k, v in
+                                                                                    r.head(3).items())
+                 + f"; median over cell types {r.median():.3f}.")
+    w = d.pivot_table(index="cell_type", columns="variable", values="mean_fraction")
+    big = [c for c in w.index if (w.drop(columns=[x for x in ("group", "Residuals") if x in w]).max(axis=1)[c]
+                                  > w.loc[c, "group"])]
+    lines.append(f"{lv}: another variable explains more variance than group in {len(big)} of {len(w)} cell types.")
+    v = d[d["variable"] == "group"]["cramers_v_group_irae"]
+    lines.append(f"{lv}: group vs irAE category, Cramér's V {v.min():.2f}–{v.max():.2f}.")
+    p = vp[(lv, MAIN)]
+    if p is not None:
+        above = p[(p["set"] == VSET) & (p["perm_p"] < 0.05)]["cell_type"]
+        lines.append(f"{lv}: group fraction above the permutation null (perm p < 0.05): {fmt_list(above)}.")
+    else:
+        lines.append(f"{lv}: permutation null not run in this version; the group fractions cannot be judged against chance.")
+    o = vs[(lv, STRICT)] if OTHER else None
+    if o is not None:
+        o = o[(o["set"] == VSET) & (o["variable"] == "group")].set_index("cell_type")["mean_fraction"]
+        both = r.index.intersection(o.index)
+        lines.append(f"{lv}, {MAIN} vs {STRICT} cells: group fraction differs by at most "
+                     f"{(r[both] - o[both]).abs().max():.3f} in {len(both)} cell types; analysed only at {MAIN}: "
+                     f"{fmt_list(r.index.difference(o.index))}.")
+auto("L1a", lines)
+```
+
+::: {.callout-tip title="Conclusion (draft)"}
+The contrast group explains little variance: mean fraction 0.014–0.017 per coarse cell type and a median of 0.017 at the fine level (highest CD16− NK cells, 0.040); another variable explains more variance in every cell type. The group goes with irAE category (Cramér’s V 0.41–0.61). Without the permutation null, these fractions cannot be judged against chance.
+:::
+
+## 3. L1b — Composition
+
+Proportions are computed within each level, out of the immune cells of the patient (all cells without the non-immune types of `composition.non_immune_types`, D-053), so coarse and fine results are separate tests.
+
+**FDR.** propeller: Benjamini–Hochberg over the cell types tested at that level, separately for each model; the merged row of untested types is left out before the correction. sccomp: its own Bayesian FDR (`c_FDR`), computed from the posterior probability of no effect (`c_pH0`), not Benjamini–Hochberg; it includes the merged row. A cell type is a hit at FDR < `{python} alpha_c` in both methods (the same level as L1d, D-035).
+
+```{python}
+def propeller(lv, mc, model):
+    d = tsv(f"{r2(lv, mc)}/{lv}/composition_propeller_{contrast}_immune_only_{model}.tsv")
+    return None if d is None else d.set_index("cell_type")
+
+
+if all(propeller(lv, MAIN, "primary") is None for lv in LEVELS):
+    rp.placeholder("propeller results", BY_R2)
+
+
+def r2_values(lv, ct):
+    out = {}
+    for mc in THR:
+        d = propeller(lv, mc, "primary")
+        if d is not None and ct in d.index:
+            out[f"ratio (FDR), {mc}"] = f"{d.loc[ct, 'PropRatio']:.2f} ({d.loc[ct, 'FDR']:.2g})"
+    d0 = propeller(lv, MAIN, "primary")
+    if d0 is not None and ct in d0.index:
+        sig0 = d0.loc[ct, "FDR"] < alpha_c
+        changed = []
+        for m in SENS:
+            d = propeller(lv, MAIN, m)
+            if d is not None and ct in d.index:
+                if (d.loc[ct, "FDR"] < alpha_c) != sig0 or (d.loc[ct, "PropRatio"] > 1) != (d0.loc[ct, "PropRatio"] > 1):
+                    changed.append(m)
+        out["models changing significance or direction"] = fmt_list(changed)
+    elif d0 is not None:
+        out[f"ratio (FDR), {MAIN}"] = "not tested"
+    return out
+
+
+cols = [f"ratio (FDR), {mc}" for mc in THR] + ["models changing significance or direction"]
+t2 = grouped(r2_values, cols)
+if len(t2):
+    show_tested(t2, f"propeller, primary model: PropRatio {num}/{den} (FDR, BH over the tested types of the level) at each "
+             f"threshold, and the sensitivity models ({MAIN} cells) under which significance or direction changes.",
+                f"ratio (FDR), {MAIN}")
+```
+
+```{python}
+for lv in LEVELS:
+    fig(f"{r2(lv, MAIN)}/figures/proportions_{lv}_immune_only.png", f"{lv}: cell-type proportions by contrast group "
+        "(colour = response); one point = one patient; bar = median.", BY_R2)
+    rows = [(d["PropRatio"].round(2).astype(str) + " (" + d["FDR"].map("{:.2g}".format) + ")").rename(m)
+            for m in MODELS if (d := propeller(lv, MAIN, m)) is not None]
+    if rows:
+        collapsed(f"All sensitivity models, {lv} ({MAIN} cells)",
+                  table_md(pd.concat(rows, axis=1).reset_index(), f"{lv}: PropRatio (FDR) per model."))
+    nt = tsv(f"{r2(lv, MAIN)}/composition_not_tested.tsv")
+    if nt is not None:
+        nt = nt[nt["denominator"] == "immune_only"]
+        display(Markdown(f"**{lv}, not tested** (fewer than {b['min_patients_per_arm']} {num} or {den} patients with "
+                         f">= {MAIN} cells; rule of D-031): {fmt_list(nt['cell_type'])}."))
+    sc_ = tsv(f"{r2(lv, MAIN)}/{lv}/composition_sccomp_{contrast}_immune_only.tsv")
+    d0 = propeller(lv, MAIN, "primary")
+    if sc_ is not None and d0 is not None:
+        m = d0[["PropRatio", "FDR"]].join(sc_.set_index("cell_type")[["c_effect", "c_FDR"]], how="inner")
+        m["same_direction"] = (m["PropRatio"] > 1) == (m["c_effect"] > 0)
+        show(m.reset_index(), f"{lv}: propeller vs sccomp, direction agreement per cell type.")
+if all(tsv(f"{r2(lv, MAIN)}/{lv}/composition_sccomp_{contrast}_immune_only.tsv") is None for lv in LEVELS):
+    rp.placeholder("sccomp (sensitivity)", BY_SCC)
+```
+
+```{python}
+lines = []
+for lv in LEVELS:
+    d0 = propeller(lv, MAIN, "primary")
+    if d0 is None:
+        continue
+    s0 = d0.index[d0["FDR"] < alpha_c]
+    lines.append(f"{lv}, primary ({MAIN} cells): {len(d0)} cell types tested; at FDR < {alpha_c}: "
+                 + fmt_list(f"{c} (ratio {d0.loc[c, 'PropRatio']:.2f})" for c in s0) + ".")
+    if len(t2):
+        ch = t2[t2["cell type"].isin([lab for l_, c_, lab in ROWS if l_ == lv])]
+        ch = ch[ch["models changing significance or direction"] != "none"]
+        lines.append(f"{lv}: cell types whose significance or direction changes under a sensitivity model: "
+                     + fmt_list(f"{r['cell type'].replace('**', '').replace('↳ ', '')} ({r['models changing significance or direction']})"
+                                for _, r in ch.iterrows()) + ".")
+    perm = tsv(f"{r2(lv, MAIN)}/composition_propeller_permutations.tsv")
+    if perm is not None:
+        pa = perm[perm["denominator"] == "immune_only"]
+        lines.append(f"{lv}: permutations with any cell type at FDR < {alpha_c}: {(pa['n_fdr_lt_alpha'] > 0).sum()} of "
+                     f"{len(pa)}.")
+    o = propeller(lv, STRICT, "primary") if OTHER else None
+    if o is not None:
+        so = o.index[o["FDR"] < alpha_c]
+        common = o.index.intersection(d0.index)
+        same = ((o.loc[common, "PropRatio"] > 1) == (d0.loc[common, "PropRatio"] > 1)).mean()
+        lines.append(f"{lv}, {MAIN} vs {STRICT} cells: significant only at {MAIN}: {fmt_list(s0.difference(so))}; only "
+                     f"at {STRICT}: {fmt_list(so.difference(s0))}; same direction in {same:.0%} of {len(common)} types.")
+auto("L1b", lines)
+```
+
+::: {.callout-tip title="Conclusion (draft)"}
+No composition difference: 4 coarse and 13 fine cell types tested, none at FDR < 0.1 in the primary model. In the label permutations, some cell type reached FDR < 0.1 in 11 (coarse) and 14 (fine) of 100.
+:::
+
+## 4. L1b — Ratios of cell-type groups
+
+Proportions of all immune cells (section 3) move together: when one cell type expands, every other share shrinks. A ratio of two groups of cell types does not depend on the rest of the sample. Groups, ratios and sister groups are set in config `composition_ratios` (D-054).
+
+**Method.** Per patient and row: num and den = the summed cells of the two groups (`{python} b["composition_ratios"]["level"]`); patients with num + den < `{python} b["composition_ratios"]["min_cells_pair"]` cells are left out of that row. *Method 1 (primary):* log((num + 0.5) / (den + 0.5)), one limma fit over all rows (eBayes robust), Benjamini–Hochberg over all rows of a model; the effect is the ratio in `{python} num` relative to `{python} den` (*ratio fold*, > 1 = higher in `{python} num`). *Sister groups* (rows `<parent>__<child>`): the child against the other children of the parent, i.e. the child's share of the parent; the rows of one parent are not independent (their shares add up to 1). *Method 3 (check):* beta-binomial model on the two counts, same scale (odds ratio); rows marked *small* (median num or den below `{python} b["composition_ratios"]["small_count"]["median_below"]` cells per patient) are the ones where method 3 is the one to trust. A row is a hit at FDR < `{python} alpha_c`.
+
+```{python}
+RAT = f"../{b['results_dir']}/{contrast}/L1b_ratios"
+BY_RAT = "analysis/06_biology/L1b_composition/03_ratios.R"
+
+
+def ratios(model):
+    return tsv(f"{RAT}/ratios_{contrast}_{model}.tsv")
+
+
+rat0 = ratios("primary")
+rows_def = tsv(f"{RAT}/ratios_rows.tsv")
+if rat0 is None:
+    rp.placeholder("Ratio results", BY_RAT)
+else:
+    t = pd.DataFrame({
+        "row": rat0["row"], "num / den": rat0["num_group"] + " / " + rat0["den_group"],
+        f"patients {num}, {den}": rat0[f"n_{num}"].astype(str) + ", " + rat0[f"n_{den}"].astype(str),
+        "median cells num, den": rat0["median_num"].round(0).astype(int).astype(str) + ", "
+                                 + rat0["median_den"].round(0).astype(int).astype(str),
+        "small": rat0["small_count"].map({True: "yes", False: ""}),
+        "ratio fold (FDR), method 1": rat0["ratio_fold"].map("{:.2f}".format) + " (" + rat0["FDR"].map("{:.2g}".format) + ")",
+        "odds ratio (FDR), method 3": np.exp(rat0["m3_logOR"]).map("{:.2f}".format) + " ("
+                                      + rat0["m3_FDR"].map("{:.2g}".format) + ")",
+        "methods agree": rat0["agree"].map({True: "yes", False: "**no**"}),
+    })
+    changed = {}
+    for m in SENS:
+        d = ratios(m)
+        if d is None:
+            continue
+        d = d.set_index("row")
+        for _, r in rat0.iterrows():
+            if r["tested"] and r["row"] in d.index and (
+                    (d.loc[r["row"], "FDR"] < alpha_c) != (r["FDR"] < alpha_c)
+                    or np.sign(d.loc[r["row"], "logFC"]) != np.sign(r["logFC"])):
+                changed.setdefault(r["row"], []).append(m)
+    t["models changing significance or direction"] = [fmt_list(changed.get(r, [])) for r in rat0["row"]]
+    show(t, f"Ratios, primary model: ratio fold {num}/{den} with FDR (method 1, primary), odds ratio with FDR "
+            "(method 3, check), and the sensitivity models under which the method 1 significance or direction changes. "
+            "Rows parent__child: the child against the other children of the parent.")
+    fig(f"{RAT}/figures/log_ratios_{contrast}.png", "Log ratio per patient by contrast group (colour = response); "
+        "one point = one patient; bar = median; FDR of method 1, primary model.", BY_RAT)
+    if rows_def is not None:
+        collapsed("Groups of each row (CellTypist labels)",
+                  table_md(rows_def[["row", "num_labels", "den_labels"]], "Labels summed on each side of a row."))
+    unl = tsv(f"{RAT}/ratios_unlisted_labels.tsv")
+    if unl is not None and len(unl):
+        collapsed("Labels in no group and not listed as unassigned (not counted in any row)",
+                  table_md(unl, "Labels of the level in no group of `composition_ratios`, with their total cells."))
+```
+
+```{python}
+lines = []
+if rat0 is not None:
+    tst = rat0[rat0["tested"]]
+    h1, h3 = tst[tst["hit"] == True], tst[tst["m3_hit"] == True]
+    lines.append(f"{len(tst)} of {len(rat0)} rows tested. Method 1 at FDR < {alpha_c}: "
+                 + fmt_list(f"{r['row']} (ratio fold {r['ratio_fold']:.2f})" for _, r in h1.iterrows())
+                 + "; method 3: " + fmt_list(h3["row"]) + ".")
+    lines.append("Small-count rows: " + fmt_list(tst.loc[tst["small_count"] == True, "row"])
+                 + "; rows where the two methods disagree: " + fmt_list(tst.loc[tst["agree"] == False, "row"]) + ".")
+    if changed:
+        lines.append("Rows whose significance or direction changes under a sensitivity model: "
+                     + fmt_list(f"{k} ({', '.join(v)})" for k, v in changed.items()) + ".")
+    perm = tsv(f"{RAT}/ratios_permutations.tsv")
+    if perm is not None:
+        lines.append(f"Permutations with any row at FDR < {alpha_c}: {(perm['n_fdr_lt_alpha'] > 0).sum()} of {len(perm)}.")
+auto("L1b ratios", lines)
+```
+
+::: {.callout-tip title="Conclusion (draft)"}
+No ratio or sister-group share differs: 14 rows tested, none at FDR < 0.1 with either method, and the two methods agree on every row. One row (CD16+ / CD16− NK cells) changes under the ex vivo check model. In the label permutations, some row reached FDR < 0.1 in 4 of 100.
+:::
+
+## 5. L1d — Expression within cell types (PyDESeq2)
+
+```{python}
+def de_table(lv, mc, ct, model):
+    slug = slug_of.get(lv, {}).get(ct)
+    return None if slug is None else tsv(f"{r3(lv, mc)}/{lv}/de_pydeseq2_{slug}_{contrast}_{model}.tsv", index_col=0)
+
+
+def sig(d):
+    s = d[d["padj"] < alpha]
+    return np.sign(s["log2FC"])
+
+
+if all(tsv(f"{r3(lv, MAIN)}/de_summary_pydeseq2.tsv") is None for lv in LEVELS):
+    rp.placeholder("PyDESeq2 results", BY_R3)
+perm = {lv: tsv(f"{r3(lv, MAIN)}/de_permutation_pydeseq2.tsv") for lv in LEVELS}
+perm = {lv: (p[p["model"] == "primary"] if p is not None else None) for lv, p in perm.items()}   # null of the primary model
+if all(v is None for v in perm.values()):
+    rp.placeholder("L1d permutation null", BY_R3 + BY_PERM)
+ROB = {}   # (level, cell type) -> {model: (kept share, hit ratio)}
+
+
+def r3_values(lv, ct):
+    prim = de_table(lv, MAIN, ct, "primary")
+    if prim is None:
+        s = tsv(f"{r3(lv, MAIN)}/de_summary_pydeseq2.tsv")
+        return {f"hits ({MAIN})": "not tested"} if s is not None else None
+    h0 = sig(prim)
+    out = {f"hits ({MAIN})": len(h0)}
+    p = perm.get(lv)
+    if p is not None and ct in set(p["cell_type"]):
+        out["perm q95"] = p.loc[p["cell_type"] == ct, "n_padj_lt_alpha"].quantile(0.95)
+    for mc in OTHER:
+        d = de_table(lv, mc, ct, "primary")
+        if d is None:
+            out[f"hits ({mc})"] = "not tested"
+            continue
+        ho = sig(d)
+        both = h0.index.intersection(ho.index)
+        common = prim.index.intersection(d.index)
+        out[f"hits ({mc})"] = len(ho)
+        out[f"in both, same dir."] = int((h0[both] == ho[both]).sum())
+        out[f"Spearman {MAIN}/{mc}"] = round(prim.loc[common, "stat"].corr(d.loc[common, "stat"], method="spearman"), 2)
+    rob, changed = {}, []
+    for m in SENS:
+        d = de_table(lv, MAIN, ct, m)
+        if d is None:
+            continue
+        hm = sig(d)
+        keep = (hm.reindex(h0.index) == h0).mean() if len(h0) else np.nan
+        ratio = (len(hm) + 1) / (len(h0) + 1)
+        rob[m] = (keep, ratio, len(hm))
+        if len(h0) and (keep < KEEP or ratio > CHANGE or ratio < 1 / CHANGE):
+            changed.append(m)
+    ROB[(lv, ct)] = rob
+    out["models changing the result"] = fmt_list(changed)
+    return out
+
+
+cols = [f"hits ({MAIN})", "perm q95"] + [c for mc in OTHER for c in (f"hits ({mc})", "in both, same dir.",
+                                                                     f"Spearman {MAIN}/{mc}")]
+cols += ["models changing the result"]
+t3 = grouped(r3_values, cols)
+if len(t3):
+    show_tested(t3, f"Genes at padj < {alpha} (primary model) at each threshold; permutation 95 % quantile of false hits "
+             f"({MAIN} cells); hits found at both thresholds with the same direction; rank agreement (Spearman) of the "
+             f"Wald statistic on the genes tested at both; sensitivity models that change the result (rule above).",
+                f"hits ({MAIN})")
+```
+
+```{python}
+def sens_values(lv, ct):
+    if (lv, ct) not in ROB:
+        return {"primary": "not tested"} if len(t3) else None
+    hit = t3.loc[t3["cell type"] == LABEL.get((lv, ct)), f"hits ({MAIN})"]
+    return {"primary": hit.iloc[0] if len(hit) else "",
+            **{m: f"{k:.0%} kept, {n} hits" if not np.isnan(k) else f"{n} hits" for m, (k, r, n) in ROB[(lv, ct)].items()}}
+
+
+LIB_NOTE = (
+    "**What the library size check shows.** Per cell type, on the profiles that enter L1d: `median_lib_*` = median "
+    "library size per arm (total raw UMI count of a patient's profile, summed over its cells and genes); "
+    "`median_cells_*` = median number of cells summed into a profile; `p_lib_num_vs_den` = Mann–Whitney test of "
+    f"library size, {num} vs {den} (one value per patient; uncorrected, so a few p < 0.05 are expected by chance among "
+    "many cell types); `spearman_lib_vs_cells` = rank correlation of library size with the number of cells.\n\n"
+    "**Why it matters.** In pseudobulk, library size mostly reflects the number of cells summed. DESeq2's size factors "
+    "correct for depth, so different library sizes alone are not a problem. A *systematic* difference between arms is: "
+    "profiles of one arm built from far fewer cells are noisier, and the number of cells (the abundance of the cell "
+    "type) is itself tied to the contrast, so part of a DE signal could reflect composition or precision rather than "
+    "expression.\n\n"
+    "**How to read it.** `spearman_lib_vs_cells` should be close to 1; clearly lower values point to profiles whose "
+    "cells have unusually high or low UMI counts. Look at the size of the difference between the arm medians more "
+    "than at p. A clear difference makes the cell type a candidate for a sensitivity model with the number of cells "
+    "as a covariate; that model was not run.")
+
+ts = grouped(sens_values, ["primary", *SENS])
+if len(ts):
+    show_tested(ts, f"Sensitivity models ({MAIN} cells): number of hits in each model and, where the primary model has "
+                    "hits, the share of them kept (significant with the same direction).", "primary")
+for lv in LEVELS:
+    fig(f"{r3(lv, MAIN)}/figures/pvalues_volcano_{lv}.png", f"{lv} ({MAIN} cells). Top: p-value histograms (flat with a "
+        f"peak near 0 if there is signal). Bottom: volcano plots, shrunken log2FC {num}/{den}; red = padj < {alpha}.", BY_R3)
+    fig(f"{r3(lv, MAIN)}/figures/top_genes_per_patient_{lv}.png", f"{lv} ({MAIN} cells): top genes by p per cell type, "
+        "log2 normalised counts by contrast group (colour = response); one point = one patient.", BY_R3)
+    ls = tsv(f"{r3(lv, MAIN)}/library_size_check.tsv")
+    if ls is not None:
+        collapsed(f"Library size check, {lv}", LIB_NOTE + "\n\n" + table_md(
+            ls, f"{lv}: library size and cells per profile by arm; p = Mann-Whitney {num} vs {den}."))
+```
+
+### Genes per cell type
+
+Each box lists the genes at padj < `{python} alpha` in **any** model (`{python} MAIN` cells): first the primary hits, then the genes significant only with a covariate (or without DR_KYG), by the number of models in which they are significant. Model columns: −log10(padj) and the direction (+ higher in `{python} num`, − lower); **bold** = padj < `{python} alpha` (−log10 ≥ `{python} f"{-np.log10(alpha):.0f}"`). padj depends on all genes of the model, so values compare the evidence between models only roughly.
+
+```{python}
+for lv, ct, label in ROWS:
+    tabs = {m: de_table(lv, MAIN, ct, m) for m in MODELS}
+    tabs = {m: d for m, d in tabs.items() if d is not None}
+    if "primary" not in tabs:
+        continue
+    padj = pd.DataFrame({m: d["padj"] for m, d in tabs.items()})
+    lfc = pd.DataFrame({m: d["log2FC"] for m, d in tabs.items()})
+    shrunk = pd.DataFrame({m: d["log2FC_shrunk"] for m, d in tabs.items()})
+    sigm = padj < alpha
+    genes = sigm.index[sigm.any(axis=1)]
+    if len(genes) == 0:
+        continue
+    prim_hit = sigm.loc[genes, "primary"]
+    best = padj.loc[genes].fillna(1).idxmin(axis=1)          # model with the smallest padj
+    src = best.where(~prim_hit, "primary")
+    t = pd.DataFrame(index=genes)
+    t["log2FC_shrunk (primary / most significant)"] = [
+        f"{shrunk.loc[g, m]:.2f}" + ("" if m == "primary" else f" ({m})") for g, m in src.items()]
+    t["flag_vdj"] = tabs["primary"]["flag_vdj"].reindex(genes)
+    t["significant in"] = [f"{n}/{len(tabs)}" for n in sigm.loc[genes].sum(axis=1)]
+    for m in tabs:
+        t[m] = [("**{:.1f} {}**" if s else "{:.1f} {}").format(-np.log10(p), "+" if f > 0 else "−")
+                if pd.notna(p) else "NA" for p, f, s in zip(padj.loc[genes, m], lfc.loc[genes, m], sigm.loc[genes, m])]
+    t["_p"], t["_n"] = ~prim_hit, -sigm.loc[genes].sum(axis=1)
+    t["_l"], t["_b"] = shrunk.loc[genes, "primary"], padj.loc[genes].min(axis=1)
+    t = t.sort_values(["_p", "_n", "_l", "_b"]).drop(columns=["_p", "_n", "_l", "_b"]).reset_index(names="gene")
+    collapsed(f"{ct} ({lv}): {int(prim_hit.sum())} primary hits, {len(genes)} genes in any model",
+              table_md(t, f"{ct} ({lv}, {MAIN} cells): genes at padj < {alpha} in any model; model columns "
+                          f"−log10(padj) and direction (+ higher in {num})."))
+```
+
+```{python}
+lines = []
+for lv in LEVELS:
+    sub = [(ct, label) for l_, ct, label in ROWS if l_ == lv]
+    rows = t3[t3["cell type"].isin([lab for _, lab in sub])] if len(t3) else t3
+    tested = rows[rows[f"hits ({MAIN})"] != "not tested"] if len(rows) else rows
+    if not len(tested):
+        continue
+    lines.append(f"{lv}, primary hits ({MAIN} cells): " + ", ".join(
+        f"{r['cell type'].replace('**', '').replace('↳ ', '')} {r[f'hits ({MAIN})']}" for _, r in tested.iterrows()) + ".")
+    if "perm q95" in tested and tested["perm q95"].astype(str).ne("").any():
+        q = tested[tested["perm q95"].astype(str) != ""]
+        above = q[pd.to_numeric(q[f"hits ({MAIN})"]) > pd.to_numeric(q["perm q95"])]["cell type"]
+        lines.append(f"{lv}, above the permutation 95 % quantile: "
+                     + fmt_list(a.replace("**", "").replace("↳ ", "") for a in above) + ".")
+    else:
+        lines.append(f"{lv}: permutation null not run in this version; hit counts cannot be judged against chance.")
+    for m in SENS:
+        ch = [ct for (l_, ct), rob in ROB.items() if l_ == lv and m in rob and
+              (rob[m][0] < KEEP or rob[m][1] > CHANGE or rob[m][1] < 1 / CHANGE)]
+        if ch:
+            lines.append(f"{lv}, {m} changes the result in: {fmt_list(ch)}.")
+    if OTHER and f"Spearman {MAIN}/{STRICT}" in tested:
+        sp = pd.to_numeric(tested[f"Spearman {MAIN}/{STRICT}"], errors="coerce").dropna()
+        nt = tested.loc[tested[f"hits ({STRICT})"] == "not tested", "cell type"]
+        if len(sp):
+            lines.append(f"{lv}, {MAIN} vs {STRICT} cells: Spearman of the Wald statistic {sp.min():.2f}–{sp.max():.2f};"
+                         f" not tested at {STRICT}: " + fmt_list(a.replace("**", "").replace("↳ ", "") for a in nt) + ".")
+if hier is not None and len(t3):
+    for lv_, ct, label in ROWS:
+        if lv_ != HIGH:
+            continue
+        fines = [f for f in hier.loc[hier["coarse_type"] == ct, "fine_type"]]
+        fr = t3[t3["cell type"].str.replace("↳ ", "").str.split(" \\(split").str[0].isin(fines)]
+        fr = fr[fr[f"hits ({MAIN})"] != "not tested"]
+        c = t3.loc[t3["cell type"] == label, f"hits ({MAIN})"]
+        if len(fr) and len(c):
+            lines.append(f"{ct}: {c.iloc[0]} hits at the coarse level; fine types: " + ", ".join(
+                f"{r['cell type'].replace('↳ ', '')} {r[f'hits ({MAIN})']}" for _, r in fr.iterrows()) + ".")
+auto("L1d", lines)
+```
+
+::: {.callout-tip title="Conclusion (draft)"}
+Expression differences above the permutation false-hit level (95 % quantile): monocytes at the coarse level (122 hits), and at the fine level classical monocytes (121), non-classical monocytes (193), CD16− NK cells (48) and MAIT cells (19). B-cell and most T-cell types have no or few hits; the coarse T-cell type is not tested (D-051). Adding the ex vivo activation score changes the result (report rule: fewer than half of the primary hits kept, or the hit count changes more than 2-fold) in most cell types, including all of these, so these hits are model-dependent; L2 examines them further.
+:::
+
+## 6. Limits
+
+::: {.callout-warning title="What this contrast cannot show"}
+- Few patients per group (numbers above): small effects are not detectable, and a negative result is not evidence of no difference.
+- The contrast is correlated with irAE and with the ex vivo activation score; their effects are only partly separable (L1a, sensitivity models).
+- No batch or processing-time variable: ex vivo handling artefacts can only be adjusted for through the step-03 scores.
+- Fine types are exploratory: per-cell CellTypist predictions, and the fine-to-coarse assignment is from the data.
+- A second DE method (edgeR) and a metacell mixed model were not run.
+- The report shows the permutation null of the primary model.
+:::
+
+## 7. All automatic summaries
+
+```{python}
+for part in ("L1a", "L1b", "L1b ratios", "L1d"):
+    display(Markdown(f"**{part}**\n\n" + "\n".join(f"- {l}" for l in SUMMARY.get(part, ["(not produced)"]))))
+```
+
+## Reproducibility
+
+```{python}
+rp.session_table(f"{PB}/logs")
+for lv in LEVELS:
+    for mc in THR:
+        rp.session_table(f"{r3(lv, mc)}/logs")
+        for d in (f"{r1(lv, mc)}/logs", f"{r2(lv, mc)}/logs"):
+            for f in sorted(Path(d).glob("*.session.txt")):
+                head = [l for l in f.read_text().splitlines()[:4] if l.strip()]
+                display(Markdown(f"`{var(lv, mc)}/{f.name}`: " + "; ".join(head)))
+for f in sorted(Path(f"../{b['results_dir']}/{contrast}/L1b_ratios/logs").glob("*.session.txt")):
+    head = [l for l in f.read_text().splitlines()[:4] if l.strip()]
+    display(Markdown(f"`L1b_ratios/{f.name}`: " + "; ".join(head)))
+```

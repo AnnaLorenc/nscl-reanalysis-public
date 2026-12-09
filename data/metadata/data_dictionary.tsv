@@ -1,0 +1,23 @@
+column	description	values
+sample_id	patient/sample ID in the data (<group>_<initials>)	33 values
+n_cells	cells in the deposited object	integer
+subtype_geo	response group as deposited (GEO SubType)	CR, DR, PD, irAE
+response	response group, paper vocabulary	CR, AR, priR, NE (not evaluable; stopped ICI for AEs)
+irae_geo	irAE category as deposited (GEO irAE)	non, mild_irAE, severe_irAE
+irae_cat	irAE category, controlled	none, mild_mod (CTCAE G1-2), severe (G>=3)
+irae_flag_SampleID	binary irAE flag as deposited (GEO SampleID)	irAE, non
+paper_patient_id	paper patient number, filled only when uniquely linkable	P01-P33 or empty
+link	how the sample links to the paper table	unique, ambiguous, none
+n_candidates	paper patients with the same response and irae_cat	integer
+paper_candidates	those paper patient IDs	comma-separated
+irae_grade	max irAE CTCAE grade (Suppl. Table 1)	none, G1-G4
+irae_types	irAE types (Suppl. Table 1)	free text
+sex	sex (Fig. 1B)	M, F
+smoking	smoking status (Fig. 1B)	never, former, current
+ici_class	ICI class (Fig. 1B)	aPD-1, aPD-L1, NA
+ici_agent	ICI drug (Fig. 1B)	pembrolizumab, nivolumab, atezolizumab, NA
+stage	stage with sub-stage letter (Fig. 1B)	IIIA-IVB
+pdl1	PD-L1 tumour proportion score (Fig. 1B)	high (>=50%), low (1-49%), no (<1%)
+histology	tumour histology (Fig. 1B)	Adeno, SqCC, NSCLC_NOS
+prior_regimen	previous treatment regimen (Fig. 1B)	cis-pem, car-gem, car-pac, none_1st_line
+source	where each field comes from	free text

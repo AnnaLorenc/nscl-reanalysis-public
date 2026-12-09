@@ -1,0 +1,206 @@
+---
+title: "04 — Resolving identified issues"
+subtitle: "GSE285888 baseline PBMC scRNA-seq, 33 NSCLC patients: flags, removals, ambient-RNA correction and the cleaned objects"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    code-fold: true
+jupyter: scpbmc
+execute:
+  echo: false
+  warning: false
+---
+
+```{python}
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import Markdown, display
+
+from nsclc_pbmc import report as rp
+from nsclc_pbmc.utils import load_config
+
+cfg = load_config()
+c = cfg["clean"]
+R = "../results/04_cleaning"
+pd.set_option("display.max_colwidth", 120)
+_n = {"fig": 0, "tab": 0}
+
+
+def fig(f, caption, by):
+    """Show a figure with the next figure number."""
+    _n["fig"] += 1
+    rp.figure(f"{R}/{f}", f"Figure 4.{_n['fig']}. {caption}", by=by)
+
+
+def tab(df_or_file, caption, by="analysis/04_cleaning", columns=None, head=None, digits=3, index=False):
+    """Show a table (DataFrame or TSV under results/04_cleaning) with the next table number."""
+    if isinstance(df_or_file, str):
+        p = Path(f"{R}/{df_or_file}")
+        if not p.exists():
+            rp.placeholder(df_or_file, by)
+            return None
+        d = pd.read_csv(p, sep="\t")
+    else:
+        d = df_or_file
+    _n["tab"] += 1
+    shown = d[columns] if columns else d
+    shown = shown.head(head) if head else shown
+    display(Markdown(f"**Table 4.{_n['tab']}.** {caption}\n\n"
+                     + rp.collapse_md(shown.round(digits).fillna("").to_markdown(index=index), len(shown))))
+    return d
+```
+
+Every table and plot below is drawn from the output files of the analysis scripts (`analysis/04_cleaning/`, rules in `workflow/rules/04_clean.smk`). Percentages always state what they are a share of.
+
+**Question.** Which of the problems found in 03 are fixed, which are only flagged, and what do the cleaned objects contain?
+**Data.** Raw counts (`ingested.h5ad`) and the annotated object (`annotated.h5ad`); the 03 per-cell outputs (`03_cell_qc.parquet`, `03_lineage_flags.parquet`, `03_embeddings.h5ad`) and lineage-marker thresholds; patient table and sex calls from 01.
+**Method.** Flags first, subset second: one `qc_flag_<name>` column per decision on all 222,144 cells (`01_flag_cells.py`); a feasibility test of ambient-RNA removal with DecontX (`02_export_counts.py`, `03_decontx.R`, `04_decontx_check.py`; not used, D-025); then the objects (`05_build_objects.py`): `flagged_vN.h5ad` (all cells, all flags) and `clean_vN.h5ad` (cells with `qc_remove` dropped). Decisions D-018 to D-026 (`docs/methods.md`). All counts stay uncorrected for ambient RNA.
+**Caveats.** 03 thresholds are reused unchanged. No empty droplets, BAM files or genotypes are available, so ambient-RNA correction could not be checked against a ground truth; the checks in §4.2 are indirect.
+
+## Summary
+
+::: {.callout-tip title="Conclusion (draft)"}
+- **Decisions (4.0):** cells are removed only where an issue from 03 and a recorded decision exist (D-018–D-026); everything else is a flag.
+- **Per-cell flags and removals (4.1):** 1,218 candidate multiplets, 1,420 RBC and 493 platelets are removed; platelet–monocyte complexes, the nUMI/genes tails, MALAT1-high and sex-discordant cells are flagged and kept.
+- **Ambient RNA (4.2):** DecontX checked and not used (D-025); data uncorrected. Ambient-prone genes (HBB, HBA1, HBA2, LYZ, S100A8, S100A9) are flagged (D-022).
+- **Objects (4.3):** `flagged_v2` (all 222,144 cells, all flags) and `clean_v2` (219,018 cells, 33 patients); md5 in `data/processed/MANIFEST.tsv`.
+- **Embedding and clustering (4.4):** Harmony on `sample_id`, 21 PCs (D-044); multiplet-cluster, nUMI/genes-tail and sex-discordant cells left out (D-046, D-047).
+- **Validation (4.5):** not run in this version.
+- **Sample QC after cleaning (4.6):** no sample is excluded (D-023).
+:::
+
+## 4.0 Decisions
+
+**Why.** Every removal or correction must trace to an issue found in 03 and to a recorded decision; everything else is a flag kept for sensitivity analyses in 06.
+
+| Gate | Issue | Decision | Record |
+|---|---|---|---|
+| G1 | Candidate multiplets | Remove the candidate multiplets only; other cells of heterotypic clusters are flagged | D-018 |
+| G2 | RBC and platelets | Flagged in `flagged_vN`, dropped from `clean_vN` | D-019 |
+| G3 | Platelet–monocyte complexes | Flag only | D-020 |
+| G4 | Low-quality cells | No filtering beyond the authors'; MAD tails of nUMI / nGenes are flags only | D-021 |
+| G5 | MALAT1 | Flag per sample × Immune_All_Low, both tails, for sensitivity analyses | D-024 |
+| G6 | Ambient RNA | Flag ambient-prone genes; `hemoglobin` added to HVG exclusion sets; DecontX layer checked and not used | D-022, D-025 |
+| G7 | Sample-level problems | No sample excluded; sample QC after cleaning kept for 06 | D-023 |
+| — | Possible mixture (PD_KMS, I-011) | Flag sex-discordant cells (≥ 3 chrY UMI in a female sample, ≥ 3 XIST UMI in a male one); 06 sensitivity without them | D-026 |
+
+## 4.1 Per-cell flags and removals
+
+**Why.** One column per decision makes every removal reversible and every sensitivity analysis a filter on `obs`.
+
+```{python}
+tab("flags/flag_definitions.tsv", "Flags: decision, issue, whether the cells are removed from `clean_vN`, number of cells and % of all 222,144 cells", "01_flag_cells.py", columns=["column", "decision", "issue", "remove", "description", "n_cells", "pct_of_all_cells"]);
+```
+
+```{python}
+p = Path(f"{R}/flags/flag_counts_by_sample.tsv")
+if p.exists():
+    d = pd.read_csv(p, sep="\t")
+    cols = ["sample_id", "n_cells"] + [x for x in d.columns if x.startswith("pct_")]
+    d = d[cols].rename(columns=lambda x: x.replace("pct_qc_flag_", "").replace("pct_qc_", ""))
+    tab(d, "Flagged cells per sample, % of the sample's cells (row `all`: % of all cells)")
+else:
+    rp.placeholder("flags/flag_counts_by_sample.tsv", "01_flag_cells.py")
+```
+
+**Heterotypic clusters (D-018).** A cluster of the 03 unintegrated clustering of all cells (`{python} c["multiplet_cluster"]["clustering"]`) is heterotypic when > `{python} f'{100 * c["multiplet_cluster"]["min_frac_multiplets"]:.0f}'` % of its cells are candidate multiplets and its median nUMI is > `{python} c["multiplet_cluster"]["min_numi_ratio"]`× the median of all cells. Its cells are flagged (`qc_flag_multiplet_cluster`), not removed; only the candidate multiplets themselves are removed.
+
+```{python}
+p = Path(f"{R}/flags/heterotypic_clusters.tsv")
+if p.exists():
+    d = pd.read_csv(p, sep="\t")
+    tab(d[d["heterotypic"]], "Heterotypic clusters (all clusters: `heterotypic_clusters.tsv`); frac_multiplets = share of the cluster's cells")
+else:
+    rp.placeholder("flags/heterotypic_clusters.tsv", "01_flag_cells.py")
+tab("flags/flag_overlap.tsv", "Cells per pair of flags (diagonal: cells with the flag)", "01_flag_cells.py");
+```
+
+::: {.callout-note title="Actions"}
+- _..._
+:::
+
+## 4.2 Ambient RNA: feasibility test of DecontX (not used)
+
+**Why.** 03 found RNA of other lineages in cells that are not positive for them (haemoglobin in non-RBC cells, monocyte markers in lymphoid cells), varying between samples. DecontX estimates, per sample and per cell, the share of counts that come from the ambient pool and removes it, using the cell-type labels (Immune_All_High) as clusters. It ran on all cells, before any removal, so the RBC and platelet profiles (the main sources) were present. **Outcome (D-025): not used.** Estimated contamination was low, concentrated in small cell types (DC, plasma, B cells), and its effect could not be confirmed with the detection-based checks: DecontX scales counts down but almost never to zero, so detection did not change, and candidate multiplets fell only because their second lineage was treated as contamination. The objects contain no corrected layer; all analyses use the counts as received.
+**Method.** decontX 1.4.0 (R 4.4.3, `environment/ambient_r.yml`), defaults (maxIter 200, delta estimated, convergence 0.001), per sample, project seed. Checks (`04_decontx_check.py`), raw against corrected counts, each cell normalised by its own total:
+
+1. **Ambient reading:** cells in which another lineage's markers are detected (score > 0) but not positive (03 thresholds), before and after.
+2. **Candidate multiplets:** positive for two unrelated lineages, before and after.
+3. **Held-out source genes** (not among the 03 markers, so not used to define ambient RNA): RBC genes (`{python} ", ".join(c["decontx_check"]["held_out"]["RBC"]["genes"])`) outside RBCs; monocyte genes (`{python} ", ".join(c["decontx_check"]["held_out"]["monocyte"]["genes"])`) outside monocytes, DCs and macrophages; % of cells with any count, before and after.
+4. **Preservation:** % of raw counts kept for each lineage's own markers and for housekeeping genes (`{python} ", ".join(c["decontx_check"]["housekeeping"])`); near 100 % means little real signal removed.
+
+A sample-level check (samples with more RBCs should lose more haemoglobin) was not used: in this data some samples have many RBCs but little ambient RNA (03).
+
+```{python}
+fig("decontx/figures/ambient_before_after.png", "Before (x) against after (y) DecontX, one point = one sample: % of the sample's cells with any ambient reading, with RBC and with monocyte ambient reading, candidate multiplets, and held-out RBC and monocyte genes detected (% of the sample's cells outside the source lineages)", "04_decontx_check.py")
+tab("decontx/ambient_before_after_by_lineage.tsv", "Ambient reading and candidate multiplets before and after, by lineage (% of the lineage's cells)", "04_decontx_check.py")
+tab("decontx/held_out_by_lineage.tsv", "Held-out source genes detected before and after, by lineage (% of the lineage's cells)", "04_decontx_check.py")
+tab("decontx/preservation_by_lineage.tsv", "Preservation: % of raw counts kept by DecontX, own markers, housekeeping genes and library size, by lineage", "04_decontx_check.py");
+```
+
+```{python}
+p = Path(f"{R}/decontx/ambient_before_after_by_sample.tsv")
+if p.exists():
+    tab(pd.read_csv(p, sep="\t"), "Per sample, before and after (% of the sample's cells; row `all`: % of all cells)")
+else:
+    rp.placeholder("decontx/ambient_before_after_by_sample.tsv", "04_decontx_check.py")
+```
+
+::: {.callout-note title="Actions"}
+- Decided: DecontX not used (D-025). Ambient-prone genes stay flagged (`var["ambient_prone"]`) and are not interpreted outside their own cell types (D-022).
+:::
+
+## 4.3 Objects
+
+`data/processed/flagged_vN.h5ad` (all 222,144 cells) and `clean_vN.h5ad` (cells with `qc_remove` dropped), version `{python} c["object_version"]`, written once and read-only; md5 sums in `data/processed/MANIFEST.tsv`. Contents: `layers["counts"]` (raw), `X` (log1p CP10k from counts), the 03 metrics and all `qc_flag_*` columns in `obs`, `var["ambient_prone"]` (`{python} ", ".join(c["ambient_genes"])`), the authors' UMAP in `obsm["X_umap_author"]`, and the flag definitions in `uns["qc_flags"]`. The patient groups in `obs` come from `patients.tsv` (01).
+
+```{python}
+p = Path(f"{R}/objects/removal_log.tsv")
+if p.exists():
+    d = pd.read_csv(p, sep="\t")
+    s = d.groupby(["flag", "decision", "issue"], as_index=False)["n_cells_removed"].sum()
+    tab(s, "Removed cells by flag (a cell with several removing flags is counted under each; per sample × cell type: `removal_log.tsv`)")
+else:
+    rp.placeholder("objects/removal_log.tsv", "05_build_objects.py")
+p = Path(f"{R}/objects/before_after_counts.tsv")
+if p.exists():
+    d = pd.read_csv(p, sep="\t")
+    s = d.groupby("celltype_high")[["n_before", "n_removed", "n_after"]].sum()
+    s["pct_removed"] = 100 * s["n_removed"] / s["n_before"]
+    tab(s.sort_values("n_before", ascending=False), "Cells before and after removal by Immune_All_High label (pct_removed: % of the label's cells; per sample: `before_after_counts.tsv`)", index=True)
+else:
+    rp.placeholder("objects/before_after_counts.tsv", "05_build_objects.py")
+```
+
+## 4.4 Embedding and clustering
+
+**Why.** The embedding and clustering of `clean_vN` that 05 annotates. HVG sets exclude the `hemoglobin` set by default (D-022).
+
+Final embedding: Harmony on `sample_id`, 21 PCs; flagged multiplet-cluster, nUMI/genes-tail and sex-discordant cells left out (D-044, D-046, D-047); see RESULTS F04-02.
+
+## 4.5 Validation of cleaning
+
+The 03 diagnostics, rerun on `clean_vN` with the same code and settings, against the received object: QC metrics, ambient reading and candidate multiplets, patient mixing, before/after per patient × cell type, cells kept per response and irAE group (threshold for "disproportionate" set before looking), and every removal traced to an issue.
+
+Not run in this version.
+
+## 4.6 Sample QC after cleaning
+
+No sample is excluded (D-023). The per-sample QC after cleaning is kept to interpret the findings of 06 and for its sensitivity analyses.
+
+Not run in this version.
+
+## Limitations
+
+- _No ambient-RNA correction (D-025): residual ambient RNA (I-001, I-002) remains in the counts; ambient-prone genes are flagged. A correction could not be verified without empty droplets, BAM files or genotypes._
+- _..._
+
+## Reproducibility
+
+```{python}
+rp.session_table(f"{R}/logs")
+```
