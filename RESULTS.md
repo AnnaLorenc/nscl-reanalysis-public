@@ -14,8 +14,9 @@ explained in [`docs/methods.md`](docs/methods.md). Paths under `results/` are pr
 - Data quality is otherwise good: multiplets, RBC, platelets, ambient RNA and low-quality cells are each below 1 % of
   cells (F03-03, F03-04, F04-01).
 - Biological analysis (responders vs primary resistance, 15 vs 13 patients): **no differentially abundant cell
-  neighbourhood** (Milo), at several neighbourhood sizes and with covariates (F-001, F-002). Results of composition,
-  pseudobulk DE and pathway layers are in the step-06 reports and are preliminary.
+  neighbourhood** (Milo), at several neighbourhood sizes and with covariates (F-001, F-002); **no composition or
+  ratio difference** (F-003); expression differences above chance **mainly in monocytes**, most of them changing with the
+  handling covariate (F-004); 145 genes and one pathway pass every check (F-005).
 
 ---
 
@@ -111,7 +112,7 @@ them kept has not been done. *Evidence:* `results/04_cleaning/embedding/cluster_
 
 ## Biological analysis: responders (CR + AR) vs primary resistance
 
-### F-001 · No cell neighbourhood differs in abundance (Milo) · preliminary
+### F-001 · No cell neighbourhood differs in abundance (Milo) · robust (no hits; limited power)
 0 of 7,436 neighbourhoods at spatial FDR < 0.1 (lowest 0.9998); uncorrected p-values show no excess of small values
 (264 at p < 0.05, 372 expected under no difference). Directions only, not findings: memory B +0.59, naive B +0.20,
 Tem/Temra cytotoxic T +0.21 (log2, more in responders); MAIT −0.37, helper T −0.23 to −0.25; classical monocytes +0.02.
@@ -121,7 +122,7 @@ QL F-test `~ group`, spatial FDR (D-048).
 neighbourhoods at this size; modest shifts are not excluded.
 *Evidence:* `results/06_biology/resp_vs_priR/L1c_milo/`; report `06_L1c`.
 
-### F-002 · Still no hits with larger neighbourhoods or covariates · preliminary
+### F-002 · Still no hits with larger neighbourhoods or covariates · robust (no hits; limited power)
 No neighbourhood reaches spatial FDR < 0.1 in any of 9 fits: 3 neighbourhood sizes (median 142, 287, 312 cells) × 3
 models (`~ group`, `~ artefact_ex_vivo + group`, `~ irae_any + group`); lowest spatial FDR 0.985, and fewer small
 p-values than expected under no difference in every fit. The larger sizes are where the synthetic control had some
@@ -130,3 +131,42 @@ small states are not excluded.
 *Evidence:* [`docs/findings/06L1c_milo_side_runs_resp_vs_priR.tsv`](docs/findings/06L1c_milo_side_runs_resp_vs_priR.tsv)
 (rows a–i; row a = F-001). These were side runs with `milo.k_grid.max` 200 and `milo.size_factor` 10 or 10.72 in
 `config/06_biology.yaml`, otherwise as F-001.
+
+### F-003 · Composition and ratios of cell-type groups do not differ · robust (no hits; limited power)
+No cell type differs in proportion at FDR < 0.1 in the primary model: 4 coarse and 13 fine CellTypist types tested
+(propeller; proportions of immune cells, D-053). No ratio of cell-type groups or sister-group share differs either: 14
+rows, none at FDR < 0.1 with limma on log ratios or with the beta-binomial check, and the two methods agree on every
+row (D-054). One row (CD16+ / CD16− NK cells) changes under the ex vivo check model. In 100 label permutations, some
+cell type reached FDR < 0.1 in 11 (coarse) and 14 (fine), and some ratio row in 4. The response group explains little
+expression variance (mean fraction 0.014–0.017 per coarse type; fine median 0.017, highest in CD16− NK cells, 0.040),
+less than another variable in every cell type, and goes with irAE category (Cramér's V 0.41–0.61); without a
+permutation null for variance partitioning these fractions cannot be judged against chance. sccomp was not run.
+*Evidence:* `results/06_biology/resp_vs_priR/<level>_min50/L1a_variance/`, `…/L1b_composition/`,
+`results/06_biology/resp_vs_priR/L1b_ratios/`; report `06_L1`.
+
+### F-004 · Expression differences are found mainly in monocytes and depend on the handling covariate · robust (above chance; model-dependent)
+Pseudobulk DE (PyDESeq2, `~ group`, profiles of ≥ 50 cells, D-041) gives more genes at padj < 0.1 than the 95 %
+quantile of 100 label permutations in monocytes at the coarse level (122 genes) and, at the fine level, in classical
+monocytes (121), non-classical monocytes (193), CD16− NK cells (48) and MAIT cells (19). B cells and most T-cell types
+have no or few hits; the coarse T-cell type is not tested (D-051). Adding the ex vivo activation score
+(`~ artefact_ex_vivo + group`, D-049) keeps fewer than half of the hits, or changes their number more than 2-fold, in
+most cell types, including all of these; since the score itself differs by response (F03-02), these hits cannot be
+assigned to biology or handling. A second DE method was not run.
+*Evidence:* `results/06_biology/resp_vs_priR/<level>_min50/L1d_de/`; report `06_L1`.
+
+### F-005 · 145 genes and one pathway pass every check · robust (as labelled)
+Each DE gene and pathway/TF set was labelled (D-052): **robust** = significant in the primary model, every gene check
+passed (leave-one-patient-out, nuisance gene lists, higher expression in another cell type) and every check model
+agrees; **model-dependent** = as robust, but a check model differs; **exploratory** = the rest.
+- Genes (fine level): 145 robust, 140 model-dependent, 103 exploratory. 130 of the robust genes are in non-classical
+  monocytes (75 higher, 55 lower in responders), 13 in classical monocytes, 1 each in CD16+ and CD16− NK cells.
+- Pathway and TF sets (PROGENy, Hallmark, CollecTRI, GO BP; D-050): 1 robust (PROGENy p53, lower activity in MAIT cells
+  of responders), 4 model-dependent (TGFβ, androgen and early/late oestrogen response, all lower in MAIT cells of
+  responders), 1,046 exploratory. CollecTRI and GO BP are ranked by permutation z without a p-value, so their findings
+  are exploratory by construction; among them, 39 sets shift the same way in ≥ 3 coarse cell types (e.g. SMAD3 activity
+  lower in responders in 8 of 13 cell types, SRF lower in 7 of 13).
+- Most common reasons a finding is not robust: z-ranked resource (1,040), check model differs (1,021), nuisance-driven
+  (93), higher expression in another cell type (80).
+*Evidence:* `results/06_biology/resp_vs_priR/<level>_min50/L2a_gene_checks/`, `…/L2b_activity/`, `…/L2d_synthesis/`;
+reports `06_L2`, `06_L2_by_celltype`.
+

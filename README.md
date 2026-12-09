@@ -5,6 +5,9 @@ mononuclear cells (PBMCs) taken **before** immune checkpoint inhibitor (ICI) tre
 non-small cell lung cancer (Kim *et al.*, *J Immunother Cancer* 2025;13:e011636,
 [doi:10.1136/jitc-2025-011636](https://doi.org/10.1136/jitc-2025-011636)).
 
+This work was done by Anna Lorenc for [needle.bio](https://needle.bio)
+([GitHub](https://github.com/needlebio), [LinkedIn](https://www.linkedin.com/company/needlebio/)).
+
 **Question.** Does the baseline immune state in blood differ between patients who respond to ICI and patients with
 primary resistance, in cell-type composition, cell states or gene expression?
 
@@ -12,39 +15,6 @@ primary resistance, in cell-type composition, cell states or gene expression?
 analysis (patient = unit of inference): pseudobulk differential expression, compositional tests, neighbourhood
 differential abundance and pathway activity, each checked against permutation nulls, a handling-artefact covariate and
 single-patient influence. The paper's claims are compared only after our own results are recorded.
-
-## Key results
-
-Full list with evidence: [`RESULTS.md`](RESULTS.md). Decisions and reasons: [`docs/methods.md`](docs/methods.md).
-
-- **Metadata audit.** A likely **sample-label swap between two patients (P17/P18)** in the paper's figures, found by
-  matching per-sample cell-type proportions to the published per-patient bars and resolved by genetic sex; and an
-  **irAE label** for one patient that the paper's own sources contradict.
-
-  ![Paper Suppl. Fig. 1A bars next to the linked samples](figures/patient_linking_suppfig1A.png)
-  *For each paper patient, the digitised paper bar (left) next to the cell-type proportions of the linked sample
-  (right); labels give sex as paper|data. With P17 and P18 assigned by sex (D-007), paper and data agree on sex for
-  all patients and the proportions match closely.*
-- **Sample identity.** One female sample carries 2–4× more chrY signal than the other female samples, compatible with
-  a small admixture of male cells; the affected cells are flagged and left out.
-- **Data quality** is otherwise good: multiplets, red cells, platelets, ambient RNA and low-quality cells are each
-  below 1 % of cells; no sample is excluded and counts are left uncorrected (ambient-RNA correction was tested and did
-  not change detection-based readings).
-- **A handling signature confounds the comparison.** An ex vivo activation score is shared across cell types and is
-  lower in responders. With no processing dates, handling and biology cannot be separated, so it is used as a check
-  covariate rather than regressed out.
-
-  ![Artefact scores per sample by response group](figures/artefact_scores_by_response.png)
-  *Per-patient artefact scores by response group (one point = one patient). First panel: the ex vivo activation
-  score used as the check covariate.*
-- **No differentially abundant cell neighbourhood** between responders (CR + AR, n = 15) and primary resistance
-  (n = 13), at three neighbourhood sizes and with irAE or handling covariates. A synthetic positive control shows the
-  power limits of this design; modest or state-restricted shifts are not excluded.
-
-  ![Milo log fold change per neighbourhood](figures/milo_logfc_by_label.png)
-  *Milo: log fold change per neighbourhood (responders vs primary resistance), by majority cell type. No neighbourhood
-  reaches spatial FDR < 0.1 (all grey).*
-- Composition, pseudobulk DE and pathway-activity results are in the step-06 reports and are **preliminary**.
 
 ## Reports
 
@@ -70,7 +40,7 @@ Step 06 runs in **layers** that work the same way for any contrast (D-039); cont
 | Layer | Content |
 | --- | --- |
 | L0 shared input | frozen-data check and pseudobulk builder (patient × cell type), cell-type hierarchy, resource snapshots (PROGENy, CollecTRI, MSigDB), kNN graph |
-| L1 contrast analyses | **a** variance partitioning (variancePartition); **b** composition (propeller, sccomp) and ratios of cell-type groups (limma, beta-binomial); **c** neighbourhood differential abundance (Milo; neighbourhoods re-implemented in Python, tested with edgeR); **d** pseudobulk DE (PyDESeq2) with group-label permutations |
+| L1 contrast analyses | **a** variance partitioning (variancePartition); **b** composition (propeller, sccomp) and ratios of cell-type groups (limma, beta-binomial); **c** neighbourhood differential abundance (Milo; neighbourhoods built in Python with the miloR/pertpy algorithm, tested with edgeR in R); **d** pseudobulk DE (PyDESeq2) with group-label permutations |
 | L2 interpretation | **a** gene checks (Cook's distance, leave-one-patient-out, nuisance genes); **b** pathway and TF activity (decoupler ULM/GSEA with a permutation null); **d** synthesis per finding: robust / model-dependent / exploratory, artefact checks, candidate explanations |
 
 Models: primary `~ group`; check model `~ artefact_ex_vivo + group` (D-049). Cell types are CellTypist
@@ -138,8 +108,59 @@ digitised output `data/metadata/suppfig1A_proportions.tsv` is, and the pipeline 
 - Mitochondrial and ribosomal genes were removed before deposition; there is no batch or processing-date variable.
 - Clinical covariates rest on sample-to-patient links inferred from the paper's figures.
 - Cell types are CellTypist predictions, not the authors' annotation.
-- Step-06 results are preliminary.
+- Step 06: sccomp, the permutation null of the variance partitioning and a second DE method (edgeR) were not run.
 
-## Data and citation
+## Licence and citation
 
-Data: GEO GSE285888 (Kim *et al.* 2025). Please cite the original study when using these data.
+- Code: MIT ([`LICENSE`](LICENSE)).
+- Text, figures and reports: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).
+- External data are not covered by these licences and stay under their original terms: the GEO dataset GSE285888,
+  the published paper, and the values transcribed or digitised from it (`data/metadata/`, and the paper bars in the
+  Suppl. Fig. 1A comparison figure).
+
+To cite this repository, see [`CITATION.cff`](CITATION.cff). Data: GEO GSE285888 (Kim *et al.* 2025); please cite the
+original study when using these data.
+
+## Key results
+
+Full list with evidence: [`RESULTS.md`](RESULTS.md). Decisions and reasons: [`docs/methods.md`](docs/methods.md).
+
+- **Metadata audit.** A likely **sample-label swap between two patients (P17/P18)** in the paper's figures, found by
+  matching per-sample cell-type proportions to the published per-patient bars and resolved by genetic sex; and an
+  **irAE label** for one patient that the paper's own sources contradict.
+
+  ![Paper Suppl. Fig. 1A bars next to the linked samples](figures/patient_linking_suppfig1A.png)
+  *For each paper patient, the digitised paper bar (left) next to the cell-type proportions of the linked sample
+  (right); labels give sex as paper|data. With P17 and P18 assigned by sex (D-007), paper and data agree on sex for
+  all patients and the proportions match closely.*
+- **Sample identity.** One female sample carries 2–4× more chrY signal than the other female samples, compatible with
+  a small admixture of male cells; the affected cells are flagged and left out.
+- **Data quality** is otherwise good: multiplets, red cells, platelets, ambient RNA and low-quality cells are each
+  below 1 % of cells; no sample is excluded and counts are left uncorrected (ambient-RNA correction was tested and did
+  not change detection-based readings).
+- **A handling signature confounds the comparison.** An ex vivo activation score is shared across cell types and is
+  lower in responders. With no processing dates, handling and biology cannot be separated, so it is used as a check
+  covariate rather than regressed out.
+
+  ![Artefact scores per sample by response group](figures/artefact_scores_by_response.png)
+  *Per-patient artefact scores by response group (one point = one patient). First panel: the ex vivo activation
+  score used as the check covariate.*
+- **No differentially abundant cell neighbourhood** between responders (CR + AR, n = 15) and primary resistance
+  (n = 13), at three neighbourhood sizes and with irAE or handling covariates. A synthetic positive control shows the
+  power limits of this design; modest or state-restricted shifts are not excluded.
+
+  ![Milo log fold change per neighbourhood](figures/milo_logfc_by_label.png)
+  *Milo: log fold change per neighbourhood (responders vs primary resistance), by majority cell type. No neighbourhood
+  reaches spatial FDR < 0.1 (all grey).*
+- **Composition does not differ.** No coarse (4 tested) or fine (13) cell type and no ratio of cell-type groups (14)
+  differs between responders and primary resistance at FDR < 0.1 (propeller; limma and beta-binomial for ratios). The
+  response group explains little expression variance (about 1.5 % per cell type) and goes with irAE category.
+- **Expression differences sit mainly in monocytes and are entangled with handling.** Pseudobulk DE (PyDESeq2) finds
+  more hits than the label permutations give by chance in classical (121 genes) and non-classical monocytes (193),
+  CD16− NK cells (48) and MAIT cells (19); B cells and most T-cell types have few or none. In most cell types the hits
+  change when the ex vivo activation score is added to the model.
+- **Few findings pass every check.** After the gene checks (leave-one-patient-out, nuisance genes, expression in other
+  cell types) and the handling-adjusted model, 145 genes are robust, 130 of them in non-classical monocytes (75 higher
+  and 55 lower in responders), and 140 are model-dependent. Of 1,051 pathway and TF findings, one is robust (lower
+  PROGENy p53 activity in MAIT cells of responders), four are model-dependent and the rest are exploratory, including
+  TF activities that shift the same way in many cell types (e.g. SMAD3 lower in responders in 8 of 13).

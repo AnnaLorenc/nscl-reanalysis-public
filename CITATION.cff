@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this analysis, please cite it as below, and cite the original study of the data."
+title: "Baseline blood immune state and response to immune checkpoint therapy in NSCLC: a re-analysis of GSE285888"
+type: software
+authors:
+  - family-names: Lorenc
+    given-names: Anna
+license: MIT
+keywords:
+  - single-cell RNA-seq
+  - PBMC
+  - NSCLC
+  - immune checkpoint inhibitors
+references:
+  - type: article
+    title: "Single-cell RNA sequencing of baseline PBMCs predicts ICI efficacy and irAE severity in patients with NSCLC"
+    authors:
+      - family-names: Kim
+        given-names: G. D.
+      - name: "et al."
+    journal: "Journal for ImmunoTherapy of Cancer"
+    year: 2025
+    volume: 13
+    start: e011636
+    doi: 10.1136/jitc-2025-011636
