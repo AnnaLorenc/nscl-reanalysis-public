@@ -76,7 +76,6 @@ patterns = {
     "erythroid": r"(?i)^((early|mid|late) )?erythroid$|^erythrocytes?$|^RBC",
     "progenitors / thymocytes (unexpected in adult PBMC)": r"(?i)HSC|MPP|thymocyte|^ETP|precursor|progenitor",
     "non-immune (epithelial etc.)": r"(?i)epithelial|fibroblast|endothelial",
-    "NK / ILC": r"(?i)\bNK\b|ILC|natural killer",
 }
 rows = []
 for key, col in models.items():

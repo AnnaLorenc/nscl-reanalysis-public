@@ -10,7 +10,7 @@ inputs:
   ingested: data/raw/ingested.h5ad
   geo_tar: data/raw/GSE285888_RAW.tar
   patients_paper: data/metadata/patients_paper.tsv   # read from paper Fig. 1B + Suppl. Table 1
-  celltype_mapping: data/metadata/suppfig1A_celltype_mapping.tsv   # PROVISIONAL author type -> CellTypist label groups (steps 01, 02)
+  celltype_mapping: data/metadata/suppfig1A_celltype_mapping.tsv   # author type -> CellTypist label groups (steps 01, 02)
 
 outputs:
   results_01: results/01_data_description

@@ -12,7 +12,7 @@
 # Candidates for each sample: same response, same irAE category (DR_KYG: both possible categories, D-003),
 # same sex where the sex call is clear. Within these, a one-to-one assignment (Hungarian) minimises the total
 # Aitchison distance between the paper's bars (Suppl. Fig. 1A, digitised in step 08) and the sample's CellTypist
-# proportions, grouped by the (PROVISIONAL) mapping table in `config.link.mapping`.
+# proportions, grouped by the mapping table in `config.link.mapping`.
 # Inputs: `patients.tsv`, `patients_paper.tsv`, `sex_calls.tsv` (step 07), `suppfig1A_proportions.tsv` (step 08),
 # `annotation/counts_sample_x_<model>.tsv` (step 04).
 # Outputs: `data/metadata/patients_links.tsv` (constrained run) and in `results/01_data_description/patient_link/`:
@@ -228,7 +228,8 @@ written += w
 cmp = pd.DataFrame({"constrained": links["paper_patient_id"], "proportions_only": links_f["paper_patient_id"],
                     "margin_constrained": links["link_margin"], "margin_proportions_only": links_f["link_margin"],
                     "response_agree": links_f["response_agree"], "irae_agree": links_f["irae_agree"],
-                    "sex_agree": links_f["sex_agree"], "sex_data": sex_data})
+                    "sex_from_metadata": links_f["sex_paper_of_link"], "sex_from_expr": sex_data,
+                    "sex_agree": links_f["sex_agree"]})
 cmp["same"] = cmp["constrained"] == cmp["proportions_only"]
 f = out_dir / "links_constrained_vs_proportions_only.tsv"
 cmp.round(4).to_csv(f, sep="\t")

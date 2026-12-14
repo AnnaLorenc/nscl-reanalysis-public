@@ -60,7 +60,7 @@ not_available = {
     "author subtypes (CD8 x10, CD4 x12, NK)": ("author annotation", "not deposited"),
     "CellTypist confidence / probability, majority voting": ("CellTypist", "not stored; omitted from step 01 by decision"),
     "histology, PD-L1, ICI agent, stage, sex, smoking, regimen": ("clinical", "not in object; per paper patient only "
-                                                                  "(data/metadata/patients_paper.tsv), linkable for 2/33"),
+                                                                  "(data/metadata/patients_paper.tsv), linked to samples in 1.3b"),
     "age, collection date": ("clinical", "not available in any file"),
 }
 

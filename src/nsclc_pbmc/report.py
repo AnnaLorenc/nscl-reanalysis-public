@@ -71,9 +71,10 @@ def table(path, *, what: str, by: str, columns: list[str] | None = None, head: i
 
 
 def figure(path, caption: str, *, by: str) -> None:
-    """Show a saved figure (or a placeholder)."""
+    """Show a saved figure (or a placeholder). Blank lines around the image keep it a captioned figure when
+    several outputs of one cell are joined into one markdown block."""
     if _have(path, caption, by):
-        display(Markdown(f"![{caption}]({path})"))
+        display(Markdown(f"\n\n![{caption}]({path})\n\n"))
 
 
 def _show(fig) -> None:

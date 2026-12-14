@@ -1,9 +1,9 @@
-group	author_types	model	regex	weight	status
-CD4	CD4	low	(?i)helper T|regulatory T|treg|follicular helper	1	provisional
-NK_CD8	CD8;Pro_CD8;NK	low	(?i)cytotoxic T|CD8|\bNK|MAIT|gamma-delta|cycling T	1	provisional
-B	B cell;B cell2	low	(?i)\bB cells?\b|plasma	2	provisional
-Monocyte	Monocyte	low	(?i)^(?!non).*monocyte	2	provisional
-Macro	M1	low	(?i)non-?classical monocyte	1	provisional
-DC	DC	low	(?i)\bp?DC|dendritic	1	provisional
-Platelet	Platelet	low	(?i)^(?!.*progenitor).*(?:platelet|megakaryocyte)	1	provisional
-RBC	RBC	low	(?i)^(?!.*(?:phag|progenitor)).*erythro	2	provisional
+group	author_types	model	regex	weight
+CD4	CD4	low	(?i)helper T|regulatory T|treg|follicular helper	1
+NK_CD8	CD8;Pro_CD8;NK	low	(?i)cytotoxic T|CD8|\bNK|MAIT|gamma-delta|cycling T	1
+B	B cell;B cell2	low	(?i)\bB cells?\b|plasma	2
+Monocyte	Monocyte	low	(?i)^(?!non).*monocyte	2
+Macro	M1	low	(?i)non-?classical monocyte	1
+DC	DC	low	(?i)\bp?DC|dendritic	1
+Platelet	Platelet	low	(?i)^(?!.*progenitor).*(?:platelet|megakaryocyte)	1
+RBC	RBC	low	(?i)^(?!.*(?:phag|progenitor)).*erythro	2

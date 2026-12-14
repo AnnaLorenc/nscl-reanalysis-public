@@ -37,7 +37,7 @@ def test_existing_table_and_figure_are_shown(monkeypatch, tmp_path):
     png = tmp_path / "f.png"
     png.write_bytes(b"x")
     rp.figure(png, "cap", by="s.py")
-    assert shown[-1].startswith("![cap](")
+    assert shown[-1].strip().startswith("![cap](")
 
 
 def test_tables_are_numbered_and_long_ones_collapsed(monkeypatch, tmp_path):
