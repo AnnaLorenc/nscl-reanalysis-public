@@ -39,8 +39,15 @@ Every table and plot below is drawn from the output files of the analysis script
 
 ## Summary
 
+All tests are descriptive, with expected counts below 5 in every table (below 1 for sex); covariates other than response, irAE and sex depend on the sample ↔ paper-patient links (33 accepted: 25 above the margin threshold, 8 by decision, D-007 and D-012).
+
 ::: {.callout-tip title="Conclusion"}
-Response × irAE: NE ⊂ severe irAE (5 of 5); mild irAE only in CR and AR; most combined response × irAE arms have 1–5 patients, so they cannot be tested as separate arms. ICI agent is associated with response (CR 6 of 7 pembrolizumab, priR 8 of 11 atezolizumab among patients with a known agent; p = 0.053) and, more weakly, with irAE (severe 5 of 6 pembrolizumab; p = 0.13). Sex vs response p = 0.063: 2 of the 3 female patients are NE (and so also severe irAE). PD-L1, histology and line of therapy show no clear association. All tests are descriptive, with expected counts below 5 in every table (below 1 for sex); covariates other than response, irAE and sex depend on the sample ↔ paper-patient links (33 accepted: 25 above the margin threshold, 8 by decision, D-007 and D-012).
+- Response × irAE: NE ⊂ severe irAE (5 of 5); mild irAE only in CR and AR; most combined response × irAE arms have 1–5 patients, so they cannot be tested as separate arms.
+- ICI agent is associated with response (CR 6 of 7 pembrolizumab, priR 8 of 11 atezolizumab among patients with a known agent; p = 0.053) and, more weakly, with irAE (severe 5 of 6 pembrolizumab; p = 0.13).
+- Sex vs response p = 0.063: 2 of the 3 female patients are NE (and so also severe irAE).
+- PD-L1, histology and line of therapy show no clear association.
+- Feasibility (2.2): no patient outside the cell-count limits. At ≥ 20 cells per patient, 4 coarse and 13 fine cell types are feasible in all 7 arms; at ≥ 50 cells (used in 06, D-041), MAIT, CD16− NK, memory B and Tcm/naive cytotoxic T fail in some arms.
+- Composition vs paper (2.3): the reconstructed paper proportions and our CellTypist groups agree for CD4, NK, B, monocytes and Macro; CD8 is higher in our data. Composition outliers: erythroid in PD_SSO and PD_LJC; B cells in irAE_JMJ, irAE_KJY, CR_KKS and PD_KMS.
 :::
 
 ::: {.callout-tip title="Actions"}
@@ -113,7 +120,10 @@ else:
 ```
 
 ::: {.callout-tip title="Conclusion"}
-_..._
+Confounders:
+
+- Response × ICI agent (atezolizumab : pembrolizumab): priR 8:3, AR 4:3, CR 1:6.
+- Response × irAE (none : mild : severe): priR 12:0:1, AR 5:2:1, CR 3:4:0.
 :::
 
 ## 2.2 Cell counts and pseudobulk feasibility
@@ -124,16 +134,6 @@ Cells per patient, ordered by response then irAE (dashed lines: flag limits, few
 
 ```{python}
 rp.figure(f"{R}/figures/cells_per_patient.png", "Figure 2.2. Cells per patient (bars coloured by response)", by="02_cell_counts.py")
-```
-
-Cells per patient × CellTypist label, `Immune_All_High` and `Immune_All_Low` (rows ordered by response / irAE, row labels coloured by response):
-
-```{python}
-rp.figure(f"{R}/figures/heatmap_patient_x_celltype_high.png", "Figure 2.3. Cells per patient x CellTypist Immune_All_High label (log10 scale; counts in the cells)", by="02_cell_counts.py")
-```
-
-```{python}
-rp.figure(f"{R}/figures/heatmap_patient_x_celltype_low.png", "Figure 2.4. Cells per patient x CellTypist Immune_All_Low label (log10 scale)", by="02_cell_counts.py")
 ```
 
 Patients per arm with at least `{python} sc["min_cells_per_patient_celltype"]` cells of the cell type, by response and by irAE (arm size in the column header). **In brackets: the number at ≥ `{python} sc["min_cells_per_patient_celltype_strict"]` cells, shown only where it differs.** Bold: fewer than `{python} sc["min_patients_per_arm"]` patients (the arm fails). Cell types with no feasible patient in any arm are left out; `feasibility_by_arm.tsv` has all rows, both thresholds (column `min_cells`) and the response × irAE arms.
@@ -175,7 +175,12 @@ else:
 `fails`: fewer than `{python} sc["min_patients_per_arm"]` feasible patients in the arm. `arm_too_small`: the arm itself has fewer patients than that, so it fails whatever the cell numbers. Failing rows only are in `feasibility_failures.tsv`.
 
 ::: {.callout-tip title="Conclusion"}
-No patient outside the cell-count limits (lowest: DR_irAE_AIS 2,143, PD_LJC 2,382, DR_YBM 2,619 cells). At ≥ 20 cells per patient (main threshold, D-008), feasible in all 7 arms: coarse (Immune_All_High) types T cells, ILC (NK), B cells, monocytes; fine (Immune_All_Low) types CD16+ and CD16− NK, classical and non-classical monocytes, MAIT, naive and memory B, Treg, Tcm/naive and Tem/effector helper T, Tcm/naive, Tem/Temra and Tem/Trm cytotoxic T (13). At ≥ 50 cells the coarse types are unchanged; four fine types fail in some arms: MAIT (CR, NE, mild_mod, severe: 1 patient each), CD16− NK (NE 1 of 5, severe 2 of 7), memory B and Tcm/naive cytotoxic T (mild_mod 2 of 6 each). Partly feasible at 20 cells: DC, DC2, γδ T, age-associated B, erythroid. Not feasible: pDC, plasma cells, platelets, progenitors, macrophage labels. Combined response × irAE arms: mostly fewer than 3 patients, not usable.
+- No patient outside the cell-count limits (lowest: DR_irAE_AIS 2,143, PD_LJC 2,382, DR_YBM 2,619 cells).
+- At ≥ 20 cells per patient (main threshold, D-008), feasible in all 7 arms: coarse (Immune_All_High) types T cells, ILC (NK), B cells, monocytes; fine (Immune_All_Low) types CD16+ and CD16− NK, classical and non-classical monocytes, MAIT, naive and memory B, Treg, Tcm/naive and Tem/effector helper T, Tcm/naive, Tem/Temra and Tem/Trm cytotoxic T (13).
+- At ≥ 50 cells the coarse types are unchanged; four fine types fail in some arms: MAIT (CR, NE, mild_mod, severe: 1 patient each), CD16− NK (NE 1 of 5, severe 2 of 7), memory B and Tcm/naive cytotoxic T (mild_mod 2 of 6 each).
+- Partly feasible at 20 cells: DC, DC2, γδ T, age-associated B, erythroid.
+- Not feasible: pDC, plasma cells, platelets, progenitors, macrophage labels.
+- Combined response × irAE arms: mostly fewer than 3 patients, not usable.
 :::
 
 ::: {.callout-note title="Actions"}
@@ -184,7 +189,7 @@ No patient outside the cell-count limits (lowest: DR_irAE_AIS 2,143, PD_LJC 2,38
 - Recompute feasibility on the cleaned data in 05 (count tables from clean_vN).
 :::
 
-## 2.3 Composition
+## 2.3 Paper figures - reconstruction {#composition}
 
 **Why.** Composition by outcome is the first look at the paper's Fig. 1D (response) and Suppl. Fig. S7A (irAE), and outlier patients are handed to 03.
 
@@ -195,11 +200,11 @@ No patient outside the cell-count limits (lowest: DR_irAE_AIS 2,143, PD_LJC 2,38
 **Groups.** Author types and CellTypist labels are summed into the same groups with the **provisional** paper-comparison mapping (`data/metadata/paper_comparison_celltype_mapping.tsv`). To match the author types, MAIT and γδ T cells are counted as CD8 **here only**; all other analyses keep the CellTypist labels separate. NKT, ILC3, thymocyte and progenitor labels (0.18 % of all 222,144 cells) are not mapped. The author type "low" has no counterpart and is dropped, the rest renormalised. One point = one patient.
 
 ```{python}
-rp.figure(f"{R}/figures/composition_by_response.png", "Figure 2.5. Composition by response. Top: RECONSTRUCTION from our pixel reading of the paper's Suppl. Fig. 1A bars (not read from Fig. 1D), grouped by our Fig. 1B transcription. Bottom: our CellTypist data.", by="03_composition.py")
+rp.figure(f"{R}/figures/composition_by_response.png", "Figure 2.3. Composition by response. Top: RECONSTRUCTION from our pixel reading of the paper's Suppl. Fig. 1A bars (not read from Fig. 1D), grouped by our Fig. 1B transcription. Bottom: our CellTypist data.", by="03_composition.py")
 ```
 
 ```{python}
-rp.figure(f"{R}/figures/composition_by_irae.png", "Figure 2.6. Composition by irAE. Top: RECONSTRUCTION from our pixel reading of the paper's Suppl. Fig. 1A bars (not read from Suppl. Fig. S7A), grouped by our Fig. 1B transcription. Bottom: our CellTypist data.", by="03_composition.py")
+rp.figure(f"{R}/figures/composition_by_irae.png", "Figure 2.4. Composition by irAE. Top: RECONSTRUCTION from our pixel reading of the paper's Suppl. Fig. 1A bars (not read from Suppl. Fig. S7A), grouped by our Fig. 1B transcription. Bottom: our CellTypist data.", by="03_composition.py")
 ```
 
 Composition outliers: robust z (median / MAD) of each `Immune_All_High` proportion above `{python} sc["composition_z"]` in absolute value. Rare cell types with a near-zero median (e.g. erythroid) give very large z for small proportions, so read the proportion next to the z:
@@ -209,10 +214,13 @@ t = rp.table(f"{R}/composition_outliers.tsv", what="Composition outliers", by="0
 ```
 
 ::: {.callout-tip title="Conclusion"}
-The reconstructed paper proportions (Suppl. Fig. 1A bars) and our CellTypist groups agree for CD4, NK, B, monocytes and Macro. CD8 is systematically higher in our data (priR median about 0.21 vs 0.15 of the patient's cells, after dropping the author type "low"); possible causes, unverified: MAIT/γδ T counted as CD8 here, or part of the author "low" cluster being CD8 T cells. Descriptively, AR has the highest CD8 and lowest CD4 median in both. Composition outliers (D-010): erythroid in PD_SSO (10.9 % of the sample's cells) and PD_LJC (8.7 %); B cells in irAE_JMJ (19.0 %), irAE_KJY, CR_KKS and PD_KMS (about 10 % each). Robust z is inflated for near-zero types (erythroid), so the proportion is read next to z.
+- The reconstructed paper proportions (Suppl. Fig. 1A bars) and our CellTypist groups agree for CD4, NK, B, monocytes and Macro.
+- CD8 is systematically higher in our data (priR median about 0.21 vs 0.15 of the patient's cells, after dropping the author type "low"); possible causes, unverified: MAIT/γδ T counted as CD8 here, or part of the author "low" cluster being CD8 T cells.
+- Descriptively, AR has the highest CD8 and lowest CD4 median in both.
+- Composition outliers (D-010): erythroid in PD_SSO (10.9 % of the sample's cells) and PD_LJC (8.7 %); B cells in irAE_JMJ (19.0 %), irAE_KJY, CR_KKS and PD_KMS (about 10 % each).
 :::
 
-::: {.callout-tip title="Actions"}
+::: {.callout-note title="Actions"}
 - Hand the erythroid-high samples (PD_SSO, PD_LJC) and the B-high samples (irAE_JMJ, irAE_KJY, CR_KKS, PD_KMS) to 03 (contamination / sample handling).
 - Optional check: where the extra CD8 comes from (drop MAIT/γδ from CD8 and compare again).
 :::

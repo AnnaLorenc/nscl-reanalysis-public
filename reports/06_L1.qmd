@@ -475,12 +475,13 @@ for lv in LEVELS:
             for m in MODELS if (d := propeller(lv, MAIN, m)) is not None]
     if rows:
         collapsed(f"All sensitivity models, {lv} ({MAIN} cells)",
-                  table_md(pd.concat(rows, axis=1).reset_index(), f"{lv}: PropRatio (FDR) per model."))
+                  table_md(pd.concat(rows, axis=1).reset_index(), f"{lv}: PropRatio (FDR) per model."
+                           f" PropRatio = mean proportion in {num} / mean proportion in {den} over the patients, so it is the same in every model; FDR in brackets: limma on logit-transformed proportions with the model's design (primary: ~ group; plus_ex_vivo: + ex vivo activation score), Benjamini–Hochberg over the tested cell types of the level. Only the FDR changes between models."))
     nt = tsv(f"{r2(lv, MAIN)}/composition_not_tested.tsv")
     if nt is not None:
         nt = nt[nt["denominator"] == "immune_only"]
-        display(Markdown(f"**{lv}, not tested** (fewer than {b['min_patients_per_arm']} {num} or {den} patients with "
-                         f">= {MAIN} cells; rule of D-031): {fmt_list(nt['cell_type'])}."))
+        display(Markdown(f"**{lv}, not tested:** {len(nt)} labels with fewer than {b['min_patients_per_arm']} {num} or {den} "
+                         f"patients with >= {MAIN} cells (rule of D-031; list: `composition_not_tested.tsv`)."))
     sc_ = tsv(f"{r2(lv, MAIN)}/{lv}/composition_sccomp_{contrast}_immune_only.tsv")
     d0 = propeller(lv, MAIN, "primary")
     if sc_ is not None and d0 is not None:

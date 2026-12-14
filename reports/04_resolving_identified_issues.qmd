@@ -58,14 +58,14 @@ Every table and plot below is drawn from the output files of the analysis script
 
 **Question.** Which of the problems found in 03 are fixed, which are only flagged, and what do the cleaned objects contain?
 **Data.** Raw counts (`ingested.h5ad`) and the annotated object (`annotated.h5ad`); the 03 per-cell outputs (`03_cell_qc.parquet`, `03_lineage_flags.parquet`, `03_embeddings.h5ad`) and lineage-marker thresholds; patient table and sex calls from 01.
-**Method.** Flags first, subset second: one `qc_flag_<name>` column per decision on all 222,144 cells (`01_flag_cells.py`); a feasibility test of ambient-RNA removal with DecontX (`02_export_counts.py`, `03_decontx.R`, `04_decontx_check.py`; not used, D-025); then the objects (`05_build_objects.py`): `flagged_vN.h5ad` (all cells, all flags) and `clean_vN.h5ad` (cells with `qc_remove` dropped). Decisions D-018 to D-026 (`docs/methods.md`). All counts stay uncorrected for ambient RNA.
+**Method.** Flags first, subset second: one `qc_flag_<name>` column per decision on all 222,144 cells (`01_flag_cells.py`); a feasibility test of ambient-RNA removal with DecontX (`02_export_counts.py`, `03_decontx.R`, `04_decontx_check.py`; not used, D-025); then the objects (`05_build_objects.py`): `flagged_vN.h5ad` (all cells, all flags) and `clean_vN.h5ad` (cells with `qc_remove` dropped). Decisions D-018 to D-026, D-044, D-046 and D-047 (`docs/methods.md`). All counts stay uncorrected for ambient RNA.
 **Caveats.** 03 thresholds are reused unchanged. No empty droplets, BAM files or genotypes are available, so ambient-RNA correction could not be checked against a ground truth; the checks in §4.2 are indirect.
 
 ## Summary
 
-::: {.callout-tip title="Conclusion (draft)"}
-- **Decisions (4.0):** cells are removed only where an issue from 03 and a recorded decision exist (D-018–D-026); everything else is a flag.
-- **Per-cell flags and removals (4.1):** 1,218 candidate multiplets, 1,420 RBC and 493 platelets are removed; platelet–monocyte complexes, the nUMI/genes tails, MALAT1-high and sex-discordant cells are flagged and kept.
+::: {.callout-tip title="Conclusion"}
+- **Decisions (4.0):** cells are removed only where an issue from 03 and a recorded decision exist (D-018–D-026, D-044, D-046, D-047); everything else is a flag.
+- **Per-cell flags and removals (4.1):** 1,218 candidate multiplets, 1,420 RBC and 493 platelets are removed. Multiplet-cluster cells, the nUMI/genes tails and sex-discordant cells are flagged, kept in the objects and left out of the embedding and of 06 (D-046, D-047); platelet–monocyte complexes and MALAT1 outliers (both tails) are flagged only.
 - **Ambient RNA (4.2):** DecontX checked and not used (D-025); data uncorrected. Ambient-prone genes (HBB, HBA1, HBA2, LYZ, S100A8, S100A9) are flagged (D-022).
 - **Objects (4.3):** `flagged_v2` (all 222,144 cells, all flags) and `clean_v2` (219,018 cells, 33 patients); md5 in `data/processed/MANIFEST.tsv`.
 - **Embedding and clustering (4.4):** Harmony on `sample_id`, 21 PCs (D-044); multiplet-cluster, nUMI/genes-tail and sex-discordant cells left out (D-046, D-047).
@@ -75,18 +75,18 @@ Every table and plot below is drawn from the output files of the analysis script
 
 ## 4.0 Decisions
 
-**Why.** Every removal or correction must trace to an issue found in 03 and to a recorded decision; everything else is a flag kept for sensitivity analyses in 06.
+**Why.** Every removal or correction must trace to an issue found in 03 and to a recorded decision; everything else is a flag. Some flagged cells stay in the objects but are left out of the embedding and of 06 (D-046, D-047); the other flags are for reference only.
 
 | Gate | Issue | Decision | Record |
 |---|---|---|---|
-| G1 | Candidate multiplets | Remove the candidate multiplets only; other cells of heterotypic clusters are flagged | D-018 |
+| G1 | Candidate multiplets | Remove the candidate multiplets only; other cells of heterotypic clusters are flagged and left out of 06 | D-018, D-046 |
 | G2 | RBC and platelets | Flagged in `flagged_vN`, dropped from `clean_vN` | D-019 |
 | G3 | Platelet–monocyte complexes | Flag only | D-020 |
-| G4 | Low-quality cells | No filtering beyond the authors'; MAD tails of nUMI / nGenes are flags only | D-021 |
-| G5 | MALAT1 | Flag per sample × Immune_All_Low, both tails, for sensitivity analyses | D-024 |
+| G4 | Low-quality cells | No filtering beyond the authors'; MAD tails of nUMI / nGenes are flagged and left out of 06 | D-021, D-046, D-047 |
+| G5 | MALAT1 | Flag per sample × Immune_All_Low, both tails; flag only | D-024 |
 | G6 | Ambient RNA | Flag ambient-prone genes; `hemoglobin` added to HVG exclusion sets; DecontX layer checked and not used | D-022, D-025 |
-| G7 | Sample-level problems | No sample excluded; sample QC after cleaning kept for 06 | D-023 |
-| — | Possible mixture (PD_KMS, I-011) | Flag sex-discordant cells (≥ 3 chrY UMI in a female sample, ≥ 3 XIST UMI in a male one); 06 sensitivity without them | D-026 |
+| G7 | Sample-level problems | No sample excluded | D-023 |
+| — | Possible mixture (PD_KMS, I-011) | Flag sex-discordant cells (≥ 3 chrY UMI in a female sample, ≥ 3 XIST UMI in a male one; 61 cells, 45 in PD_KMS); these cells are left out of 06, the sample is kept | D-026, D-046, D-023 |
 
 ## 4.1 Per-cell flags and removals
 
@@ -120,7 +120,9 @@ tab("flags/flag_overlap.tsv", "Cells per pair of flags (diagonal: cells with the
 ```
 
 ::: {.callout-note title="Actions"}
-- _..._
+- Removed from `clean_vN` (3,126 cells): candidate multiplets (D-018), RBC and platelets (D-019); `clean_v2` keeps 219,018 of 222,144 cells.
+- Kept in the objects but left out of the embedding and of 06: multiplet-cluster cells, the high nUMI/nGenes tail and sex-discordant cells (279 cells, D-046) and the low tail (1,664 cells, D-047).
+- Flag only: platelet–monocyte complexes (D-020) and MALAT1 outliers (D-024).
 :::
 
 ## 4.2 Ambient RNA: feasibility test of DecontX (not used)
@@ -142,6 +144,8 @@ tab("decontx/held_out_by_lineage.tsv", "Held-out source genes detected before an
 tab("decontx/preservation_by_lineage.tsv", "Preservation: % of raw counts kept by DecontX, own markers, housekeeping genes and library size, by lineage", "04_decontx_check.py");
 ```
 
+**Per sample (Table 4.9).** One row per sample; every `pct_` column is % of the sample's cells, before and after DecontX. `ambient_any`: cells in which any other lineage's markers are detected but not positive (03 definition); `ambient_RBC`, `ambient_monocyte`, `ambient_T`, `ambient_B`: the same for one marker lineage. `multiplet`: candidate multiplets. `heldout_RBC`, `heldout_monocyte`: cells outside the source lineages with any count of the held-out genes. `median_contamination`: DecontX's estimate of the ambient share of a cell's counts, median over the sample's cells (0.01 = 1 %). `n_cells_ambient_any`: the `ambient_any` cells as a number.
+
 ```{python}
 p = Path(f"{R}/decontx/ambient_before_after_by_sample.tsv")
 if p.exists():
@@ -149,6 +153,13 @@ if p.exists():
 else:
     rp.placeholder("decontx/ambient_before_after_by_sample.tsv", "04_decontx_check.py")
 ```
+
+**Why DecontX was not used (D-025).**
+
+- It estimates little contamination: median 0–1.3 % of a cell's counts per sample (0.3 % over all cells).
+- It does not change the readings that define the ambient-RNA problem in 03. No ambient reading falls in any sample (any reading, all cells: 18.7 % before, 19.1 % after); the haemoglobin reading in the most affected samples stays the same (PD_SKC 82.8 → 82.9 %, PD_LJC 60.9 → 61.0 %, DR_irAE_AIS, DR_YBM and DR_KHT unchanged at 51–54 %); held-out RBC and monocyte genes are detected in the same share of cells before and after in every sample. DecontX lowers counts but almost never to zero, so detection does not change.
+- Candidate multiplets fall from 0.55 % to 0.03 % of all cells, because DecontX removes a multiplet's second lineage as if it were contamination (D-025); these cells are removed anyway (D-018).
+- Without empty droplets, BAM files or genotypes the correction cannot be checked against a ground truth. The counts are used as received, and ambient-prone genes are flagged (D-022).
 
 ::: {.callout-note title="Actions"}
 - Decided: DecontX not used (D-025). Ambient-prone genes stay flagged (`var["ambient_prone"]`) and are not interpreted outside their own cell types (D-022).
@@ -178,7 +189,7 @@ else:
 
 ## 4.4 Embedding and clustering
 
-**Why.** The embedding and clustering of `clean_vN` that 05 annotates. HVG sets exclude the `hemoglobin` set by default (D-022).
+**Why.** The embedding and clustering of `clean_vN`, used in 06 for Milo only; DE and composition use raw counts per patient (D-044). HVG sets exclude the `hemoglobin` set by default (D-022).
 
 Final embedding: Harmony on `sample_id`, 21 PCs; flagged multiplet-cluster, nUMI/genes-tail and sex-discordant cells left out (D-044, D-046, D-047); see RESULTS F04-02.
 
@@ -190,14 +201,13 @@ Not run in this version.
 
 ## 4.6 Sample QC after cleaning
 
-No sample is excluded (D-023). The per-sample QC after cleaning is kept to interpret the findings of 06 and for its sensitivity analyses.
+No sample is excluded (D-023).
 
 Not run in this version.
 
 ## Limitations
 
-- _No ambient-RNA correction (D-025): residual ambient RNA (I-001, I-002) remains in the counts; ambient-prone genes are flagged. A correction could not be verified without empty droplets, BAM files or genotypes._
-- _..._
+- No ambient-RNA correction (D-025): residual ambient RNA (I-001, I-002) remains in the counts; ambient-prone genes are flagged. A correction could not be verified without empty droplets, BAM files or genotypes.
 
 ## Reproducibility
 
