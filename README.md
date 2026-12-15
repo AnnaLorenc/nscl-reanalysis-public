@@ -1,6 +1,16 @@
+# Context
+
+This analysis was carried out for [needle.bio](https://needle.bio)
+([LinkedIn](https://www.linkedin.com/company/needlebio/)), a company that uses
+human immune states to understand and predict immunotherapy outcomes.
+
+It is shared here as a worked example of rapid, dataset-driven analysis.
+
+
+
 # Baseline blood immune state and response to immune checkpoint therapy in NSCLC
 
-An independent, reproducible re-analysis of the public single-cell RNA-seq dataset **GSE285888**: peripheral blood
+An independent re-analysis of the public single-cell RNA-seq dataset **GSE285888**: peripheral blood
 mononuclear cells (PBMCs) taken **before** immune checkpoint inhibitor (ICI) treatment from 33 patients with advanced
 non-small cell lung cancer (Kim *et al.*, *J Immunother Cancer* 2025;13:e011636,
 [doi:10.1136/jitc-2025-011636](https://doi.org/10.1136/jitc-2025-011636)).
@@ -11,8 +21,8 @@ This work was done by Anna Lorenc for [needle.bio](https://needle.bio)
 **Question.** Does the baseline immune state in blood differ between patients who respond to ICI and patients with
 primary resistance, in cell-type composition, cell states or gene expression?
 
-**Approach.** Data audit and QC first, with every cleaning decision made without outcome labels; then a patient-level
-analysis (patient = unit of inference): pseudobulk differential expression, compositional tests, neighbourhood
+**Approach.** Data audit and QC first; then a patient-level
+analysis: pseudobulk differential expression, compositional tests, neighbourhood
 differential abundance and pathway activity, each checked against permutation nulls, a handling-artefact covariate and
 single-patient influence. The paper's claims are compared only after our own results are recorded.
 
@@ -26,15 +36,15 @@ Rendered HTML reports (figures and tables for every step) are attached to the
 
 ## Pipeline
 
-| Step | Question | Code | Report |
-| --- | --- | --- | --- |
-| 01 Data description | What is in the deposit? Link samples to the paper's patients | [`analysis/01_data_description/`](analysis/01_data_description/) | `reports/01_data_description.qmd` |
-| 02 Data summary | Cells per patient, group and cell type; is pseudobulk feasible? | [`analysis/02_data_summary/`](analysis/02_data_summary/) | `reports/02_data_summary.qmd` |
-| 03 QC and batch checks | Find problems (nothing removed): cell QC, ambient RNA, multiplets, patient effects, handling artefacts, sample identity | [`analysis/03_qc_batch/`](analysis/03_qc_batch/) | `reports/03_qc_and_batch_effect_checks.qmd` |
-| 04 Cleaning | Flag, then remove; build the cleaned object and the integrated embedding (data freeze) | [`analysis/04_cleaning/`](analysis/04_cleaning/) | `reports/04_resolving_identified_issues.qmd` |
-| 06 Biology | Responders vs primary resistance, in layers (below) | [`analysis/06_biology/`](analysis/06_biology/) | `reports/06_L1.qmd`, `06_L1c.qmd`, `06_L2.qmd`, `06_L2_by_celltype.qmd` |
+| Step | Question | Code`(analysis/)` |
+| --- | --- | --- |
+| 01 Data description | What is in the deposit? Link samples to the paper's patients | [`01_data_description/`](analysis/01_data_description/) | `01_data_description.qmd` |
+| 02 Data summary | Cells per patient, group and cell type; is pseudobulk feasible? | [`02_data_summary/`](analysis/02_data_summary/) | 
+| 03 QC and batch checks | Find problems (nothing removed): cell QC, ambient RNA, multiplets, patient effects, handling artefacts, sample identity | [`03_qc_batch/`](analysis/03_qc_batch/) | `reports/03_qc_and_batch_effect_checks.qmd` |
+| 04 Cleaning | Flag, then remove; build the cleaned object and the integrated embedding (data freeze) | [`04_cleaning/`](analysis/04_cleaning/) | 
+| 06 Biology | Responders vs primary resistance, in layers  | [`06_biology/`](analysis/06_biology/) <br>`06_L1.qmd`, `06_L1c.qmd`, `06_L2.qmd`, `06_L2_by_celltype.qmd` |
 
-Step 06 runs in **layers** that work the same way for any contrast (D-039); contrasts are defined once in
+Step 06 runs in **layers** that work the same way for any contrast; contrasts used here are defined in
 `config/06_biology.yaml` (primary: `resp_vs_priR`, CR + AR vs priR).
 
 | Layer | Content |
@@ -45,6 +55,7 @@ Step 06 runs in **layers** that work the same way for any contrast (D-039); cont
 
 Models: primary `~ group`; check model `~ artefact_ex_vivo + group` (D-049). Cell types are CellTypist
 `Immune_All_High` / `Immune_All_Low` labels; profiles need ≥ 50 cells (D-041).
+
 
 ## Repository layout
 
@@ -74,7 +85,7 @@ micromamba create -y -f environment/r_biology.yml            # step 06 R statist
 
 ### 2. Inputs (`data/raw/`)
 The pipeline expects three files; md5 checksums of the versions analysed are in
-[`data/raw/MANIFEST.tsv`](data/raw/MANIFEST.tsv) and [`docs/data_card.md`](docs/data_card.md).
+[`data/raw/MANIFEST.tsv`](data/raw/MANIFEST.tsv) and [`docs/data_card.md`](docs/data_card.md). Paper-only metadata requires also the paper. Construction of anndata object and annotation with CellTypist was done upstream (see below how to get to this step).
 
 - `GSE285888_RAW.tar` from [GEO GSE285888](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE285888):
   expression matrix `GSM8712033_matrix.txt.gz` and cell metadata `GSM8712033_metadata.csv.gz`.
@@ -85,7 +96,7 @@ The pipeline expects three files; md5 checksums of the versions analysed are in
   `log1p`, and CellTypist predictions (per cell, no majority voting) from the public models `Immune_All_High`,
   `Immune_All_Low` and `COVID19_HumanChallenge_Blood` in `obs` columns `celltypist_<model>`.
 
-Step 01 (`01_object_check.py`, `02_obs_dictionary.py`) checks these structures and reports any deviation.
+Step 01  checks these structures and reports any deviation.
 
 ### 3. Run
 ```bash
@@ -99,27 +110,17 @@ script writes a session log (date, git commit, input md5, package versions) next
 are checked against the md5 values in `data/processed/MANIFEST.tsv` before step 06 runs.
 
 The Suppl. Fig. 1A image used to digitise the paper's per-patient bars is not included (journal figure); its
-digitised output `data/metadata/suppfig1A_proportions.tsv` is, and the pipeline uses it directly.
+digitised output `data/metadata/suppfig1A_proportions.tsv` is, and the pipeline uses it directly. Similarily, paper-only metadata has to be read by hand (`data/metadata/patients_paper.tsv` was copied out by hand from paper Fig. 1B)
 
 ## Limitations
 
 - 33 patients (28 in the primary contrast): power is limited, and results are associations at baseline, not
   treatment effects or predictors.
-- Mitochondrial and ribosomal genes were removed before deposition; there is no batch or processing-date variable.
 - Clinical covariates rest on sample-to-patient links inferred from the paper's figures.
-- Cell types are CellTypist predictions, not the authors' annotation.
-- Step 06: sccomp, the permutation null of the variance partitioning and a second DE method (edgeR) were not run.
+- Cell types are CellTypist predictions, not the authors' annotation. As mitochondrial/ribosomal genes are removed, some QC checks/reproducing the authors analysis is not possible.
 
-## Licence and citation
 
-- Code: MIT ([`LICENSE`](LICENSE)).
-- Text, figures and reports: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).
-- External data are not covered by these licences and stay under their original terms: the GEO dataset GSE285888,
-  the published paper, and the values transcribed or digitised from it (`data/metadata/`, and the paper bars in the
-  Suppl. Fig. 1A comparison figure).
 
-To cite this repository, see [`CITATION.cff`](CITATION.cff). Data: GEO GSE285888 (Kim *et al.* 2025); please cite the
-original study when using these data.
 
 ## Key results
 
@@ -145,6 +146,11 @@ Full list with evidence: [`RESULTS.md`](RESULTS.md). Decisions and reasons: [`do
   ![Artefact scores per sample by response group](figures/artefact_scores_by_response.png)
   *Per-patient artefact scores by response group (one point = one patient). First panel: the ex vivo activation
   score used as the check covariate.*
+
+- **Composition does not differ.** No coarse (4 tested) or fine (13) cell type and no ratio of cell-type groups (14)
+  differs between responders and primary resistance at FDR < 0.1 (propeller; limma and beta-binomial for ratios). The
+  response group explains little expression variance (about 1.5 % per cell type) and goes with irAE category.
+
 - **No differentially abundant cell neighbourhood** between responders (CR + AR, n = 15) and primary resistance
   (n = 13), at three neighbourhood sizes and with irAE or handling covariates. A synthetic positive control shows the
   power limits of this design; modest or state-restricted shifts are not excluded.
@@ -152,15 +158,30 @@ Full list with evidence: [`RESULTS.md`](RESULTS.md). Decisions and reasons: [`do
   ![Milo log fold change per neighbourhood](figures/milo_logfc_by_label.png)
   *Milo: log fold change per neighbourhood (responders vs primary resistance), by majority cell type. No neighbourhood
   reaches spatial FDR < 0.1 (all grey).*
-- **Composition does not differ.** No coarse (4 tested) or fine (13) cell type and no ratio of cell-type groups (14)
-  differs between responders and primary resistance at FDR < 0.1 (propeller; limma and beta-binomial for ratios). The
-  response group explains little expression variance (about 1.5 % per cell type) and goes with irAE category.
+
 - **Expression differences sit mainly in monocytes and are entangled with handling.** Pseudobulk DE (PyDESeq2) finds
   more hits than the label permutations give by chance in classical (121 genes) and non-classical monocytes (193),
   CD16− NK cells (48) and MAIT cells (19); B cells and most T-cell types have few or none. In most cell types the hits
   change when the ex vivo activation score is added to the model.
+  
 - **Few findings pass every check.** After the gene checks (leave-one-patient-out, nuisance genes, expression in other
   cell types) and the handling-adjusted model, 145 genes are robust, 130 of them in non-classical monocytes (75 higher
   and 55 lower in responders), and 140 are model-dependent. Of 1,051 pathway and TF findings, one is robust (lower
   PROGENy p53 activity in MAIT cells of responders), four are model-dependent and the rest are exploratory, including
   TF activities that shift the same way in many cell types (e.g. SMAD3 lower in responders in 8 of 13).
+
+
+
+## Author:
+ Anna Lorenc · [LinkedIn](https://www.linkedin.com/in/anna-lorenc-ania/)
+
+## Licence and citation
+
+- Code: MIT ([`LICENSE`](LICENSE)).
+- Text, figures and reports: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).
+- External data are not covered by these licences and stay under their original terms: the GEO dataset GSE285888,
+  the published paper, and the values transcribed or digitised from it (`data/metadata/`, and the paper bars in the
+  Suppl. Fig. 1A comparison figure).
+
+To cite this repository, see [`CITATION.cff`](CITATION.cff). Data: GEO GSE285888 (Kim *et al.* 2025); please cite the
+original study when using these data.
