@@ -85,7 +85,7 @@ micromamba create -y -f environment/r_biology.yml            # step 06 R statist
 
 ### 2. Inputs (`data/raw/`)
 The pipeline expects three files; md5 checksums of the versions analysed are in
-[`data/raw/MANIFEST.tsv`](data/raw/MANIFEST.tsv) and [`docs/data_card.md`](docs/data_card.md). Paper-only metadata requires also the paper. Construction of anndata object and annotation with CellTypist was done upstream (see below how to get to this step).
+[`data/raw/MANIFEST.tsv`](data/raw/MANIFEST.tsv) and [`docs/data_card.md`](docs/data_card.md). Paper-only metadata requires also the paper. Construction of anndata object and annotation with CellTypist was done upstream of this repo (see `docs/data_card.md:10-18`).
 
 - `GSE285888_RAW.tar` from [GEO GSE285888](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE285888):
   expression matrix `GSM8712033_matrix.txt.gz` and cell metadata `GSM8712033_metadata.csv.gz`.
