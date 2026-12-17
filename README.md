@@ -172,13 +172,14 @@ Full list with evidence: [`RESULTS.md`](RESULTS.md). Decisions and reasons: [`do
 
 
 
-## Author:
- Anna Lorenc · [LinkedIn](https://www.linkedin.com/in/anna-lorenc-ania/)
+## Copyright, licence and citation
+Copyright © 2026 Needle.bio. Developed by Anna Lorenc at Needle.bio.
 
-## Licence and citation
+- Code: [Apache-2.0](LICENSE). Redistributions and derivative works must keep the attribution in [`NOTICE`](NOTICE).
 
-- Code: MIT ([`LICENSE`](LICENSE)).
-- Text, figures and reports: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).
+- Text, figures and reports: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Credit as
+  "Needle.bio (A. Lorenc), re-analysis of GSE285888, (https://github.com/AnnaLorenc/nscl-reanalysis-public)"
+
 - External data are not covered by these licences and stay under their original terms: the GEO dataset GSE285888,
   the published paper, and the values transcribed or digitised from it (`data/metadata/`, and the paper bars in the
   Suppl. Fig. 1A comparison figure).

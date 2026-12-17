@@ -5,7 +5,9 @@ type: software
 authors:
   - family-names: Lorenc
     given-names: Anna
-license: MIT
+  - name: Needle.bio
+license: Apache-2.0
+repository-code: "https://github.com/AnnaLorenc/nscl-reanalysis-public"
 keywords:
   - single-cell RNA-seq
   - PBMC
